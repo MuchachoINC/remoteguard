@@ -51,17 +51,46 @@ def _assigns(nc: list[Token], a: int, b: int, p: str) -> bool:
 # --- predicates over a condition / argument span -------------------------------------
 
 
-def _type_pred(cond: list[Token], p: str) -> bool:
+def _type_forms(cond: list[Token], p: str) -> list[bool]:
+    """One flag per type check of p in cond: True when the form rejects the bad case."""
+    forms: list[bool] = []
     for i, t in enumerate(cond):
         if (
             t.value in ("typeof", "type")
             and is_op(at(cond, i + 1), "(")
-            and (at(cond, i + 2) and cond[i + 2].value == p)
+            and at(cond, i + 2) is not None
+            and cond[i + 2].value == p
             and is_op(at(cond, i + 3), ")")
         ):
-            if is_op(at(cond, i + 4), *_EQ) or is_op(at(cond, i - 1), *_EQ):
-                return True
-    return False
+            op = at(cond, i + 4)
+            lit = at(cond, i + 5)
+            if is_op(op, "~="):
+                forms.append(True)
+            elif is_op(op, "=="):
+                nil = lit is not None and lit.kind == "string" and lit.value.strip("\"'") == "nil"
+                negated = is_op(at(cond, i - 1), "(") and is_op(at(cond, i - 2), "not")
+                forms.append(nil or negated)
+            elif is_op(at(cond, i - 1), "~="):
+                forms.append(True)
+            elif is_op(at(cond, i - 1), "=="):
+                forms.append(is_op(at(cond, i - 3), "not"))
+        elif (
+            t.value == "table"
+            and is_op(at(cond, i + 1), ".")
+            and at(cond, i + 2) is not None
+            and cond[i + 2].value in ("find", "contains")
+            and is_op(at(cond, i + 3), "(")
+        ):
+            end = close_paren(cond, i + 3)
+            if any(x.value == p and x.kind == "name" for x in cond[i + 4 : end]):
+                after = at(cond, end + 1)
+                nil_cmp = is_op(after, "==") and _is_nil(at(cond, end + 2))
+                forms.append(is_op(at(cond, i - 1), "not") or nil_cmp)
+    return forms
+
+
+def _type_pred(cond: list[Token], p: str) -> bool:
+    return bool(_type_forms(cond, p))
 
 
 def _bound_pred(cond: list[Token], p: str) -> bool:
@@ -106,6 +135,13 @@ def _pred(cond: list[Token], p: str, kind: str) -> bool:
     if kind == "bound":
         return _bound_pred(cond, p)
     return _inst_pred(cond, p)
+
+
+def _rejects(cond: list[Token], p: str, kind: str) -> bool:
+    """Does the condition fire on the bad case? Only the type kind tracks polarity."""
+    if kind != "type":
+        return True
+    return any(_type_forms(cond, p)) or _inst_pred(cond, p)
 
 
 # --- guard constructs ----------------------------------------------------------------
@@ -169,7 +205,10 @@ def _if_guard(nc: list[Token], p: str, u: int, kind: str) -> bool:
         end = match_block_end(nc, i)
         if u < end:
             return True  # wrapped by the guard, or on its failure path
-        if _has_exit(nc, then + 1, end) or _assigns(nc, then + 1, end, p):
+        cond = nc[i + 1 : then]
+        if _rejects(cond, p, kind) and (
+            _has_exit(nc, then + 1, end) or _assigns(nc, then + 1, end, p)
+        ):
             return True
     return False
 

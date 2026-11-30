@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from dataclasses import dataclass
 
 from remoteguard.guards import check, inline_bound
-from remoteguard.handlers import Handler
+from remoteguard.handlers import Handler, _parse_function, match_block_end
 from remoteguard.tokenizer import Token, tokenize
 from remoteguard.tokutil import at, callee, enclosing_parens, is_op, last_segment, strip, uses
 
@@ -54,25 +55,39 @@ class Finding:
     snippet: str
 
 
-def _local_functions(source_lines: list[str]) -> set[str]:
-    """Names of functions defined anywhere in the file (`function a.b`, `local f = function`)."""
-    toks = [t for t in tokenize("\n".join(source_lines)) if t.kind != "comment"]
-    names: set[str] = set()
-    for i, tok in enumerate(toks):
+# name -> (params, body tokens without comments, defined with a colon)
+_Funcs = dict
+
+
+@lru_cache(maxsize=16)
+def _file_functions(text: str) -> dict:
+    """Functions defined anywhere in a file, computed once per file content."""
+    toks = tokenize(text)
+    nc = [t for t in toks if t.kind != "comment"]
+    funcs: dict = {}
+    for i, tok in enumerate(nc):
         if not (tok.kind == "keyword" and tok.value == "function"):
             continue
-        j, name = i + 1, ""
-        while j < len(toks) and (toks[j].kind == "name" or is_op(toks[j], ".", ":")):
-            name += toks[j].value.replace(":", ".")
+        j, name, colon = i + 1, "", False
+        while j < len(nc) and (nc[j].kind == "name" or is_op(nc[j], ".", ":")):
+            colon = colon or nc[j].value == ":"
+            name += nc[j].value.replace(":", ".")
             j += 1
-        if not name and i >= 2 and is_op(toks[i - 1], "="):
+        if not name and i >= 2 and is_op(nc[i - 1], "="):
             j = i - 2
-            while j >= 0 and (toks[j].kind == "name" or is_op(toks[j], ".")):
-                name = toks[j].value + name
+            while j >= 0 and (nc[j].kind == "name" or is_op(nc[j], ".")):
+                name = nc[j].value + name
                 j -= 1
-        if name:
-            names.add(name)
-    return names
+        if not name:
+            continue
+        parsed = _parse_function(nc, i)
+        if parsed is None:
+            funcs.setdefault(name, ((), (), colon))
+            continue
+        params, header_end = parsed
+        end = match_block_end(nc, i)
+        funcs.setdefault(name, (tuple(params), tuple(nc[header_end + 1 : end]), colon))
+    return funcs
 
 
 class _Ctx:
@@ -80,7 +95,7 @@ class _Ctx:
         self.h = handler
         self.nc = strip(handler.body)
         self.lines = source_lines
-        self.locals = _local_functions(source_lines)
+        self.locals = _file_functions("\n".join(source_lines))
         self.findings: list[Finding] = []
 
     def add(self, rule: str, line: int, message: str, hint: str, severity: str | None = None) -> None:
@@ -112,7 +127,7 @@ def _benign(nc: list[Token], u: int) -> bool:
 
 def _unknown_callee(ctx: _Ctx, u: int) -> str | None:
     name = _call_of(ctx.nc, u)
-    if not name or name in ctx.locals or last_segment(name).lower().startswith(("validate", "check", "is")):
+    if not name or name.replace(":", ".") in ctx.locals or last_segment(name).lower().startswith(("validate", "check", "is")):
         return None
     return name.replace(":", ".")
 
@@ -131,9 +146,41 @@ def _rg003(ctx: _Ctx, p: str) -> bool:
     return False
 
 
+def _arg_index(nc: list[Token], u: int) -> int:
+    """Zero-based position of nc[u] in the argument list of its call."""
+    k = next(enclosing_parens(nc, u))
+    depth = count = 0
+    for tok in nc[k + 1 : u]:
+        if is_op(tok, "(", "[", "{"):
+            depth += 1
+        elif is_op(tok, ")", "]", "}"):
+            depth -= 1
+        elif depth == 0 and is_op(tok, ","):
+            count += 1
+    return count
+
+
+def _unguarded(nc: list[Token], p: str) -> list[int]:
+    return [u for u in uses(nc, p) if not _benign(nc, u) and not check(nc, p, u, "type")]
+
+
+def _helper_validates(ctx: _Ctx, u: int) -> bool:
+    """One level: the same-file function receiving nc[u] type-guards that parameter."""
+    name = _call_of(ctx.nc, u)
+    entry = ctx.locals.get(name.replace(":", ".")) if name else None
+    if not entry:
+        return False
+    params, body, def_colon = entry
+    call_colon = ":" in name
+    idx = _arg_index(ctx.nc, u) + (call_colon and not def_colon) - (def_colon and not call_colon)
+    if not 0 <= idx < len(params):
+        return False
+    return not _unguarded(list(body), params[idx])
+
+
 def _rg001(ctx: _Ctx, p: str) -> None:
     nc = ctx.nc
-    bad = [u for u in uses(nc, p) if not _benign(nc, u) and not check(nc, p, u, "type")]
+    bad = [u for u in _unguarded(nc, p) if not _helper_validates(ctx, u)]
     if not bad:
         return
     callees = [_unknown_callee(ctx, u) for u in bad]

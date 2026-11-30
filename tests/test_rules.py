@@ -94,7 +94,7 @@ def test_unknown_callee_is_low():
 def test_local_function_callee_is_not_low():
     src = (
         "local cooldown = {}\n"
-        "local function give(p, item) end\n"
+        "local function give(p, item) print(item:lower()) end\n"
         "R.OnServerEvent:Connect(function(player, item)\n"
         "  cooldown[player] = os.clock()\n"
         "  give(player, item)\n"
@@ -219,3 +219,56 @@ def test_vararg_packing_is_not_a_use():
         "end)\n"
     )
     assert run(src) == []
+
+
+HELPER = (
+    "local lastUsed = {}\n"
+    "local function process(player, v)\n"
+    "%s"
+    "  print(v * 2)\n"
+    "end\n"
+    "R.OnServerEvent:Connect(function(player, v)\n"
+    "  lastUsed[player] = os.clock()\n"
+    "  process(player, v)\n"
+    "end)\n"
+)
+
+
+def test_same_file_helper_with_guard_is_safe():
+    assert run(HELPER % "  if typeof(v) ~= 'number' then return end\n") == []
+
+
+def test_same_file_helper_without_guard_is_rg001_high():
+    (f,) = run(HELPER % "")
+    assert (f.rule, f.severity) == ("RG001", "high")
+
+
+def test_same_file_method_helper_maps_args():
+    src = (
+        "local lastUsed = {}\n"
+        "function Shop:buy(player, v)\n"
+        "  if type(v) ~= 'number' then return end\n"
+        "  print(v * 2)\n"
+        "end\n"
+        "R.OnServerEvent:Connect(function(player, v)\n"
+        "  lastUsed[player] = os.clock()\n"
+        "  Shop:buy(player, v)\n"
+        "end)\n"
+    )
+    assert run(src) == []
+
+
+def test_inverted_early_exit_is_not_a_guard():
+    src = (
+        "local lastUsed = {}\n"
+        "R.OnServerEvent:Connect(function(player, v)\n"
+        "  lastUsed[player] = os.clock()\n"
+        "  if typeof(v) == 'number' then return end\n"
+        "  print(v * 2)\n"
+        "end)\n"
+    )
+    assert [f.rule for f in run(src)] == ["RG001"]
+    ok = src.replace("== 'number'", "~= 'number'")
+    assert run(ok) == []
+    assert run(src.replace("typeof(v) == 'number'", "not (typeof(v) == 'number')")) == []
+    assert run(src.replace("== 'number'", "== 'nil'")) == []
