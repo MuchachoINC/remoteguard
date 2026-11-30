@@ -1,0 +1,291 @@
+"""Detection rules RG001-RG007 for server-side remote handlers."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from remoteguard.guards import check, inline_bound
+from remoteguard.handlers import Handler
+from remoteguard.tokenizer import Token, tokenize
+from remoteguard.tokutil import at, callee, enclosing_parens, is_op, last_segment, strip, uses
+
+RULES: dict[str, tuple[str, str]] = {
+    "RG001": ("high", "Client argument used before a type check"),
+    "RG002": ("high", "Client number reaches a sensitive sink without a bound check"),
+    "RG003": ("high", "Client instance used without an ownership or class check"),
+    "RG004": ("critical", "Client data reaches a code execution or lookup sink"),
+    "RG005": ("medium", "No rate limit or cooldown"),
+    "RG006": ("medium", "Server calls InvokeClient"),
+    "RG007": ("low", "Client-controlled player parameter"),
+}
+
+_PLAYER_NAMES = frozenset({"player", "plr", "p", "sender", "client", "caller", "plyr", "ply", "who"})
+_PLAYER_WORDS = ("player", "plr", "plyr")
+_BENIGN_CALLS = frozenset({"print", "warn", "tostring", "tonumber", "type", "typeof", "FindFirstChild",
+                           "WaitForChild", "FindFirstChildOfClass", "FireClient", "FireAllClients",
+                           "select"})
+_BENIGN_PREFIXES = ("math.", "string.")
+_INSTANCE_MEMBERS = frozenset({
+    "Parent", "Character", "Humanoid", "Position", "CFrame", "Size", "Anchored", "CanCollide",
+    "Transparency", "Material", "Color", "Health", "MaxHealth", "Backpack", "PrimaryPart", "Handle",
+    "ClassName", "Destroy", "Clone", "FindFirstChild", "FindFirstChildOfClass", "WaitForChild",
+    "GetChildren", "GetDescendants", "SetAttribute", "GetAttribute", "ClearAllChildren", "TakeDamage",
+    "MoveTo", "PivotTo", "GetPivot", "Equip", "Unequip", "Activate"})
+_SINK_METHODS = frozenset({"TakeDamage", "SetAsync", "UpdateAsync", "IncrementAsync"})
+_SINK_FIELDS = frozenset({"Health", "Value", "MaxHealth", "WalkSpeed", "JumpPower"})
+_MONEY_SUBSTR = ("cash", "coin", "gold", "money", "currency", "points", "balance")
+_MONEY_WORDS = ("xp", "gem")
+_ARITH = frozenset({"+", "-", "*", "/", "//", "%", "^"})
+_EXEC_CALLS = frozenset({"loadstring", "require", "getfenv", "setfenv", "Instance.new"})
+_LOOKUP_ROOTS = frozenset({"game", "workspace", "ServerStorage", "ReplicatedStorage"})
+_RATE_SUBSTR = ("cooldown", "debounce", "lastfired", "lastused", "ratelimit", "throttle")
+_RATE_CALLS = frozenset({"tick", "time"})
+
+
+@dataclass(frozen=True)
+class Finding:
+    rule: str
+    severity: str
+    path: str
+    line: int
+    remote: str
+    message: str
+    hint: str
+    snippet: str
+
+
+def _local_functions(source_lines: list[str]) -> set[str]:
+    """Names of functions defined anywhere in the file (`function a.b`, `local f = function`)."""
+    toks = [t for t in tokenize("\n".join(source_lines)) if t.kind != "comment"]
+    names: set[str] = set()
+    for i, tok in enumerate(toks):
+        if not (tok.kind == "keyword" and tok.value == "function"):
+            continue
+        j, name = i + 1, ""
+        while j < len(toks) and (toks[j].kind == "name" or is_op(toks[j], ".", ":")):
+            name += toks[j].value.replace(":", ".")
+            j += 1
+        if not name and i >= 2 and is_op(toks[i - 1], "="):
+            j = i - 2
+            while j >= 0 and (toks[j].kind == "name" or is_op(toks[j], ".")):
+                name = toks[j].value + name
+                j -= 1
+        if name:
+            names.add(name)
+    return names
+
+
+class _Ctx:
+    def __init__(self, handler: Handler, source_lines: list[str]) -> None:
+        self.h = handler
+        self.nc = strip(handler.body)
+        self.lines = source_lines
+        self.locals = _local_functions(source_lines)
+        self.findings: list[Finding] = []
+
+    def add(self, rule: str, line: int, message: str, hint: str, severity: str | None = None) -> None:
+        text = self.lines[line - 1].strip() if 0 < line <= len(self.lines) else ""
+        self.findings.append(Finding(rule, severity or RULES[rule][0], self.h.path, line,
+                                     self.h.remote, message, hint, text))
+
+
+# --- shared use classification -------------------------------------------------------
+
+def _call_of(nc: list[Token], u: int) -> str | None:
+    """Callee name when nc[u] is a direct argument of a call, else None."""
+    if not (is_op(at(nc, u - 1), "(", ",") and is_op(at(nc, u + 1), ")", ",")):
+        return None
+    for k in enclosing_parens(nc, u):
+        return callee(nc, k) if k > 0 and (nc[k - 1].kind == "name") else None
+    return None
+
+
+def _benign(nc: list[Token], u: int) -> bool:
+    prev, nxt = at(nc, u - 1), at(nc, u + 1)
+    if (is_op(prev, "[") and is_op(nxt, "]")) or (is_op(prev, "{") and is_op(nxt, "}")):
+        return True  # table lookup key, or packing varargs
+    if is_op(prev, "not") or is_op(nxt, "==", "~=") or is_op(prev, "==", "~="):
+        return True
+    name = _call_of(nc, u)
+    return bool(name) and (last_segment(name) in _BENIGN_CALLS or name.startswith(_BENIGN_PREFIXES))
+
+
+def _unknown_callee(ctx: _Ctx, u: int) -> str | None:
+    name = _call_of(ctx.nc, u)
+    if not name or name in ctx.locals or last_segment(name).lower().startswith(("validate", "check", "is")):
+        return None
+    return name.replace(":", ".")
+
+
+# --- RG003 / RG001 -------------------------------------------------------------------
+
+def _rg003(ctx: _Ctx, p: str) -> bool:
+    nc = ctx.nc
+    for u in uses(nc, p):
+        nxt = at(nc, u + 2)
+        if is_op(at(nc, u + 1), ".", ":") and nxt is not None and nxt.value in _INSTANCE_MEMBERS:
+            if not check(nc, p, u, "instance"):
+                ctx.add("RG003", nc[u].line, f"Client-supplied '{p}' is used as an Instance without an ownership or class check.",
+                        f"Check {p}:IsA(...) and {p}:IsDescendantOf(...) before using it.")
+                return True
+    return False
+
+
+def _rg001(ctx: _Ctx, p: str) -> None:
+    nc = ctx.nc
+    bad = [u for u in uses(nc, p) if not _benign(nc, u) and not check(nc, p, u, "type")]
+    if not bad:
+        return
+    callees = [_unknown_callee(ctx, u) for u in bad]
+    line = nc[bad[0]].line
+    if all(callees):
+        ctx.add("RG001", line, f"'{p}' is passed to {callees[0]}(), so I can't see whether it is validated.",
+                f"Check typeof({p}) before passing it on, or confirm the callee validates it.", "low")
+    else:
+        ctx.add("RG001", line, f"Client-supplied '{p}' is used before any type check; a type annotation is not a runtime check.",
+                f"Add `if typeof({p}) ~= \"expected\" then return end` before using it.")
+
+
+# --- RG002 ---------------------------------------------------------------------------
+
+def _is_money(name: str) -> bool:
+    words = [w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", name)]
+    return any(s in name.lower() for s in _MONEY_SUBSTR) or any(w.rstrip("s") in _MONEY_WORDS for w in words)
+
+
+def _sink(nc: list[Token], u: int) -> str | None:
+    for k in enclosing_parens(nc, u):
+        name = callee(nc, k)
+        if ":" in name and last_segment(name) in _SINK_METHODS:
+            return f":{last_segment(name)}()"
+    for j in range(u - 1, -1, -1):
+        if nc[j].line != nc[u].line:
+            break
+        if is_op(nc[j], "=", "+=", "-="):
+            lhs = at(nc, j - 1)
+            if lhs is None or lhs.kind != "name" or is_op(at(nc, j - 2), "local"):
+                return None
+            if lhs.value in _SINK_FIELDS and is_op(at(nc, j - 2), "."):
+                return f".{lhs.value}"
+            return f"'{lhs.value}'" if _is_money(lhs.value) else None
+    return None
+
+
+def _alias(nc: list[Token], u: int) -> tuple[str, int] | None:
+    """`local v = p * 2` style one-step alias; returns (name, index of v)."""
+    arith = (is_op(at(nc, u - 1), *_ARITH) or is_op(at(nc, u + 1), *_ARITH)
+             or (is_op(at(nc, u - 1), "=") and not is_op(at(nc, u + 1), ".", ":", "[")))
+    for j in range(u - 1, -1, -1):
+        if nc[j].line != nc[u].line:
+            break
+        if is_op(nc[j], "=") and nc[j - 1].kind == "name" and is_op(at(nc, j - 2), "local"):
+            line = [t for t in nc[j + 1:] if t.line == nc[u].line]
+            if arith and not any(t.value in ("clamp", "min", "max") for t in line):
+                return nc[j - 1].value, j - 1
+            return None
+    return None
+
+
+def _non_number_typed(nc: list[Token], p: str) -> bool:
+    for i, t in enumerate(nc):
+        if t.value in ("typeof", "type") and at(nc, i + 2) is not None and nc[i + 2].value == p:
+            lit = next((x for x in nc[i + 3:i + 6] if x.kind == "string"), None)
+            if lit is not None and lit.value.strip("\"'") != "number":
+                return True
+    return False
+
+
+def _rg002(ctx: _Ctx, p: str) -> None:
+    nc = ctx.nc
+    if _non_number_typed(nc, p):
+        return
+    names = [(p, 0)]
+    for u in uses(nc, p):
+        alias = _alias(nc, u)
+        if alias and not check(nc, p, u, "bound"):
+            names.append((alias[0], alias[1] + 1))
+    hits = []
+    for name, start in names:
+        for u in uses(nc, name, start):
+            sink = _sink(nc, u)
+            if sink and not inline_bound(nc, u) and not check(nc, name, u, "bound"):
+                hits.append((nc[u].line, sink))
+                break
+    if hits:
+        line, sink = min(hits)
+        ctx.add("RG002", line, f"Client number '{p}' reaches {sink} without a range check.",
+                f"Clamp or bounds-check {p} (for example math.clamp) before using it.")
+
+
+# --- RG004 ---------------------------------------------------------------------------
+
+def _exec_sink(nc: list[Token], u: int) -> str | None:
+    prev = at(nc, u - 1)
+    if is_op(prev, "[") and is_op(at(nc, u + 1), "]"):
+        root = at(nc, u - 2)
+        if root is not None and root.kind == "name" and root.value in _LOOKUP_ROOTS:
+            return f"{root.value}[...]"
+    for k in enclosing_parens(nc, u):
+        name = callee(nc, k)
+        if name in _EXEC_CALLS:
+            return f"{name}()"
+    return None
+
+
+def _rg004(ctx: _Ctx, p: str) -> None:
+    for u in uses(ctx.nc, p):
+        sink = _exec_sink(ctx.nc, u)
+        if sink:
+            ctx.add("RG004", ctx.nc[u].line, f"Client-supplied '{p}' flows into {sink}, which lets the client run code or pick any object.",
+                    f"Map {p} through a server-side whitelist table instead of using it directly.")
+            return
+
+
+# --- handler-level rules -------------------------------------------------------------
+
+def _rate_limited(nc: list[Token]) -> bool:
+    for i, t in enumerate(nc):
+        if t.kind != "name":
+            continue
+        low = t.value.lower()
+        if any(s in low for s in _RATE_SUBSTR) or t.value in ("DateTime", "GetServerTimeNow"):
+            return True
+        if t.value == "os" and is_op(at(nc, i + 1), ".") and at(nc, i + 2) is not None and nc[i + 2].value in ("clock", "time"):
+            return True
+        if t.value in _RATE_CALLS and is_op(at(nc, i + 1), "(") and not is_op(at(nc, i - 1), ".", ":"):
+            return True
+    return False
+
+
+def _rg007(ctx: _Ctx) -> None:
+    params = ctx.h.params
+    first = params[0].lower() if params else ""
+    if not params or first in _PLAYER_NAMES or any(w in first for w in _PLAYER_WORDS):
+        return
+    later = [p for p in params[1:] if any(w in p.lower() for w in _PLAYER_WORDS) or p.lower() == "ply"]
+    if later:
+        ctx.add("RG007", ctx.h.line, f"First parameter '{params[0]}' is not named like a player, but '{later[0]}' is. The client may be sending a player.",
+                "The first parameter is always the calling player; never trust a player passed by the client.")
+
+
+def analyze(handler: Handler, source_lines: list[str]) -> list[Finding]:
+    ctx = _Ctx(handler, source_lines)
+    client = handler.params[1:]
+    for p in client:
+        _rg004(ctx, p)
+        if p == "...":
+            _rg001(ctx, p)
+            continue
+        if not _rg003(ctx, p):
+            _rg001(ctx, p)
+        _rg002(ctx, p)
+    if handler.kind == "event" and client and not _rate_limited(ctx.nc):
+        ctx.add("RG005", handler.line, "Handler has no rate limit or cooldown, so a client can fire it as fast as it likes.",
+                "Keep a table of last-fired times keyed by player and return early when it is too soon.")
+    for i, tok in enumerate(ctx.nc):
+        if tok.value == "InvokeClient" and is_op(at(ctx.nc, i - 1), ":") and is_op(at(ctx.nc, i + 1), "("):
+            ctx.add("RG006", tok.line, "InvokeClient waits for the client to answer; a client that never replies can hang this thread.",
+                    "Use FireClient and a separate RemoteEvent for the reply instead.")
+            break
+    _rg007(ctx)
+    return sorted(ctx.findings, key=lambda f: (f.line, f.rule))

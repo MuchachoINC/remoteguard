@@ -1,0 +1,221 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from remoteguard.guards import is_guarded
+from remoteguard.handlers import find_handlers
+from remoteguard.rules import RULES, Finding, analyze
+from remoteguard.tokenizer import tokenize
+
+FIXTURES = Path(__file__).parent / "fixtures" / "rules"
+
+
+def run(src: str) -> list[Finding]:
+    handlers = find_handlers(tokenize(src), "x.luau")
+    lines = src.splitlines()
+    return [f for h in handlers for f in analyze(h, lines)]
+
+
+def run_file(path: Path) -> list[Finding]:
+    src = path.read_text(encoding="utf-8")
+    handlers = find_handlers(tokenize(src), path.name)
+    assert handlers, f"no handler found in {path.name}"
+    lines = src.splitlines()
+    return [f for h in handlers for f in analyze(h, lines)]
+
+
+def fixture_files():
+    return sorted(FIXTURES.glob("RG00?_*.luau"))
+
+
+def test_every_rule_has_enough_fixtures():
+    names = [p.name for p in fixture_files()]
+    for rule in RULES:
+        assert sum(n.startswith(f"{rule}_unsafe_") for n in names) >= 3, rule
+        assert sum(n.startswith(f"{rule}_safe_") for n in names) >= 3, rule
+
+
+@pytest.mark.parametrize("path", fixture_files(), ids=lambda p: p.name)
+def test_rule_fixtures(path):
+    rule, kind = path.name.split("_")[:2]
+    found = {f.rule for f in run_file(path)}
+    if kind == "unsafe":
+        assert found == {rule}
+    else:
+        assert rule not in found
+
+
+def test_rules_table():
+    assert {k: v[0] for k, v in RULES.items()} == {
+        "RG001": "high", "RG002": "high", "RG003": "high", "RG004": "critical",
+        "RG005": "medium", "RG006": "medium", "RG007": "low"}
+
+
+def test_type_annotation_is_not_validation():
+    src = (
+        "local lastUsed = {}\n"
+        "R.OnServerEvent:Connect(function(player: Player, amount: number)\n"
+        "  if lastUsed[player] then return end\n"
+        "  player.Character.Humanoid:TakeDamage(amount)\n"
+        "end)\n"
+    )
+    found = {f.rule for f in run(src)}
+    assert found == {"RG001", "RG002"}
+
+
+def test_finding_fields_and_line():
+    src = (
+        "local cooldown = {}\n"
+        "Remotes.Buy.OnServerEvent:Connect(function(player, qty)\n"
+        "  cooldown[player] = os.clock()\n"
+        "  local total = qty * 5\n"
+        "end)\n"
+    )
+    (f,) = run(src)
+    assert (f.rule, f.severity, f.path, f.line, f.remote) == ("RG001", "high", "x.luau", 4, "Remotes.Buy")
+    assert f.snippet == "local total = qty * 5"
+    assert "qty" in f.message and f.hint
+
+
+def test_unknown_callee_is_low():
+    src = (
+        "local cooldown = {}\n"
+        "R.OnServerEvent:Connect(function(player, item)\n"
+        "  cooldown[player] = os.clock()\n"
+        "  Inventory.add(player, item)\n"
+        "end)\n"
+    )
+    (f,) = run(src)
+    assert (f.rule, f.severity) == ("RG001", "low")
+
+
+def test_local_function_callee_is_not_low():
+    src = (
+        "local cooldown = {}\n"
+        "local function give(p, item) end\n"
+        "R.OnServerEvent:Connect(function(player, item)\n"
+        "  cooldown[player] = os.clock()\n"
+        "  give(player, item)\n"
+        "end)\n"
+    )
+    (f,) = run(src)
+    assert (f.rule, f.severity) == ("RG001", "high")
+
+
+def test_rg004_is_critical_and_not_exempted_by_guards():
+    src = (
+        "local cooldown = {}\n"
+        "R.OnServerEvent:Connect(function(player, name)\n"
+        "  cooldown[player] = os.clock()\n"
+        "  if typeof(name) ~= 'string' then return end\n"
+        "  require(game.ServerStorage[name])\n"
+        "end)\n"
+    )
+    rg4 = [f for f in run(src) if f.rule == "RG004"]
+    assert len(rg4) == 1 and rg4[0].severity == "critical" and rg4[0].line == 5
+
+
+def test_one_finding_per_rule_and_param():
+    src = (
+        "local cooldown = {}\n"
+        "R.OnServerEvent:Connect(function(player, n)\n"
+        "  cooldown[player] = os.clock()\n"
+        "  local a = n * 2\n"
+        "  local b = n * 3\n"
+        "end)\n"
+    )
+    assert len(run(src)) == 1
+
+
+def test_shadowing_ends_tracking():
+    src = (
+        "local cooldown = {}\n"
+        "R.OnServerEvent:Connect(function(player, n)\n"
+        "  cooldown[player] = os.clock()\n"
+        "  local n = 5\n"
+        "  local a = n * 2\n"
+        "end)\n"
+    )
+    assert run(src) == []
+
+
+def test_comments_are_ignored():
+    src = (
+        "local cooldown = {}\n"
+        "R.OnServerEvent:Connect(function(player, n)\n"
+        "  cooldown[player] = os.clock()\n"
+        "  -- n * 2 would be bad here\n"
+        "end)\n"
+    )
+    assert run(src) == []
+
+
+def test_rg005_line_is_binding_line_and_needs_client_param():
+    src = "R.OnServerEvent:Connect(function(player, kind)\n  print(1)\nend)\n"
+    (f,) = run(src)
+    assert (f.rule, f.line, f.severity) == ("RG005", 1, "medium")
+    assert run("R.OnServerEvent:Connect(function(player)\n  print(1)\nend)\n") == []
+
+
+def test_rg006_line_is_call_line():
+    src = "R.OnServerInvoke = function(player)\n  print(1)\n  return C:InvokeClient(player)\nend\n"
+    (f,) = run(src)
+    assert (f.rule, f.line) == ("RG006", 3)
+
+
+def _body(src):
+    (h,) = find_handlers(tokenize(src), "x.luau")
+    return h.body
+
+
+def test_is_guarded_api():
+    body = _body(
+        "R.OnServerEvent:Connect(function(player, n)\n"
+        "  if typeof(n) ~= 'number' then return end\n"
+        "  print(n * 2)\n"
+        "end)\n")
+    idx = [i for i, t in enumerate(body) if t.value == "n"][-1]
+    assert is_guarded(body, "n", idx, "type") is True
+    assert is_guarded(body, "n", idx, "bound") is False
+    body = _body("R.OnServerEvent:Connect(function(player, n)\n  print(n * 2)\nend)\n")
+    idx = [i for i, t in enumerate(body) if t.value == "n"][0]
+    assert is_guarded(body, "n", idx, "type") is False
+
+
+def test_guard_must_precede_use():
+    src = (
+        "local cooldown = {}\n"
+        "R.OnServerEvent:Connect(function(player, n)\n"
+        "  cooldown[player] = os.clock()\n"
+        "  local a = n * 2\n"
+        "  if typeof(n) ~= 'number' then return end\n"
+        "end)\n"
+    )
+    assert [f.rule for f in run(src)] == ["RG001"]
+
+
+def test_bounded_param_does_not_taint_derived_value():
+    src = (
+        "local lastUsed = {}\n"
+        "R.OnServerEvent:Connect(function(player, itemName, amount)\n"
+        "  lastUsed[player] = os.clock()\n"
+        "  if type(itemName) ~= 'string' or type(amount) ~= 'number' then return end\n"
+        "  if amount < 1 or amount > 99 then return end\n"
+        "  local cost = Items[itemName].Price * amount\n"
+        "  player.leaderstats.Coins.Value -= cost\n"
+        "end)\n"
+    )
+    assert run(src) == []
+
+
+def test_vararg_packing_is_not_a_use():
+    src = (
+        "local lastUsed = {}\n"
+        "R.OnServerEvent:Connect(function(player, ...)\n"
+        "  lastUsed[player] = os.clock()\n"
+        "  local args = {...}\n"
+        "end)\n"
+    )
+    assert run(src) == []
