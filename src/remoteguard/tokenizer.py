@@ -1,0 +1,139 @@
+"""A small single-pass Luau tokenizer.
+
+It never raises. Malformed input (unterminated strings or comments) produces
+tokens up to the problem plus a warning string that includes the line number.
+Whitespace is skipped; comments are kept as "comment" tokens.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+KEYWORDS = frozenset(
+    "and break continue do else elseif end false for function if in local nil "
+    "not or repeat return then true until while".split()
+)
+
+# Longest operators first so that e.g. "..=" wins over ".." and ".".
+OPERATORS = ["...", "..=", "//=", "==", "~=", "<=", ">=", "+=", "-=", "*=", "/=", "%=",
+             "^=", "..", "//", "::", "->"]
+
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_NUMBER = re.compile(
+    r"0[xX][0-9a-fA-F_]+(?:\.[0-9a-fA-F_]*)?(?:[pP][+-]?\d+)?"
+    r"|0[bB][01_]+"
+    r"|(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:[eE][+-]?\d+)?"
+)
+_LONG_OPEN = re.compile(r"\[(=*)\[")
+
+
+@dataclass(frozen=True)
+class Token:
+    kind: str  # "name", "keyword", "string", "number", "op" or "comment"
+    value: str
+    line: int  # 1-based
+    col: int  # 1-based
+
+
+def tokenize(source: str) -> list[Token]:
+    return tokenize_with_warnings(source)[0]
+
+
+def tokenize_with_warnings(source: str) -> tuple[list[Token], list[str]]:
+    src = source.replace("\r\n", "\n").replace("\r", "\n")
+    tokens: list[Token] = []
+    warnings: list[str] = []
+    n = len(src)
+    i = 0
+    line = 1
+    line_start = 0  # index of the first character of the current line
+
+    def emit(kind: str, start: int, end: int, start_line: int, start_col: int) -> None:
+        tokens.append(Token(kind, src[start:end], start_line, start_col))
+
+    def advance_lines(start: int, end: int) -> None:
+        nonlocal line, line_start
+        count = src.count("\n", start, end)
+        if count:
+            line += count
+            line_start = src.rfind("\n", start, end) + 1
+
+    def long_bracket_end(pos: int, level: int) -> int:
+        """Index just past the closing bracket, or -1 if unterminated."""
+        close = "]" + "=" * level + "]"
+        found = src.find(close, pos)
+        return -1 if found < 0 else found + len(close)
+
+    def quoted_end(pos: int, quote: str) -> tuple[int, bool]:
+        """End index of a quoted string starting at pos, and whether it closed."""
+        j = pos + 1
+        while j < n:
+            c = src[j]
+            if c == "\\":
+                j += 2
+                continue
+            if c == quote:
+                return j + 1, True
+            if c == "\n" and quote != "`":
+                return j, False
+            j += 1
+        return n, False
+
+    while i < n:
+        ch = src[i]
+        if ch == "\n":
+            line += 1
+            i += 1
+            line_start = i
+            continue
+        if ch in " \t\f\v":
+            i += 1
+            continue
+        col = i - line_start + 1
+        start_line = line
+
+        if src.startswith("--", i):
+            m = _LONG_OPEN.match(src, i + 2)
+            end = -1
+            if m:
+                end = long_bracket_end(m.end(), len(m.group(1)))
+                if end < 0:
+                    warnings.append(f"line {line}: unterminated long comment")
+                    end = n
+            else:
+                end = src.find("\n", i)
+                end = n if end < 0 else end
+            emit("comment", i, end, start_line, col)
+            advance_lines(i, end)
+            i = end
+        elif ch == "[" and _LONG_OPEN.match(src, i):
+            m = _LONG_OPEN.match(src, i)
+            end = long_bracket_end(m.end(), len(m.group(1)))
+            if end < 0:
+                warnings.append(f"line {line}: unterminated long string")
+                end = n
+            emit("string", i, end, start_line, col)
+            advance_lines(i, end)
+            i = end
+        elif ch in "\"'`":
+            end, closed = quoted_end(i, ch)
+            if not closed:
+                warnings.append(f"line {line}: unterminated string")
+            emit("string", i, end, start_line, col)
+            advance_lines(i, end)
+            i = end
+        elif ch.isdigit() or (ch == "." and i + 1 < n and src[i + 1].isdigit()):
+            m = _NUMBER.match(src, i)
+            end = m.end()
+            emit("number", i, end, start_line, col)
+            i = end
+        elif _NAME.match(src, i):
+            end = _NAME.match(src, i).end()
+            word = src[i:end]
+            emit("keyword" if word in KEYWORDS else "name", i, end, start_line, col)
+            i = end
+        else:
+            op = next((o for o in OPERATORS if src.startswith(o, i)), ch)
+            emit("op", i, i + len(op), start_line, col)
+            i += len(op)
+    return tokens, warnings
