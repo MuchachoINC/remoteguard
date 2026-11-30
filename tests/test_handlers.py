@@ -1,0 +1,136 @@
+from __future__ import annotations
+
+from remoteguard.handlers import find_handlers, match_block_end
+from remoteguard.tokenizer import tokenize
+
+
+def find(src, path="a.lua"):
+    return find_handlers(tokenize(src), path)
+
+
+def body_text(h):
+    return " ".join(t.value for t in h.body if t.kind != "comment")
+
+
+def test_inline_connect():
+    hs = find("Remotes.Buy.OnServerEvent:Connect(function(plr, a)\n  print(a)\nend)")
+    assert len(hs) == 1
+    h = hs[0]
+    assert (h.remote, h.kind, h.params, h.line, h.path) == (
+        "Remotes.Buy", "event", ["plr", "a"], 1, "a.lua")
+    assert body_text(h) == "print ( a )"
+
+
+def test_once_and_connect_parallel():
+    hs = find("r.OnServerEvent:Once(function(p) end)\nr.OnServerEvent:ConnectParallel(function(p) end)")
+    assert [h.kind for h in hs] == ["event", "event"]
+    assert [h.line for h in hs] == [1, 2]
+
+
+def test_bracket_access_and_service_chain():
+    hs = find('Remotes["Buy"].OnServerEvent:Connect(function(p) end)')
+    assert hs[0].remote == 'Remotes["Buy"]'
+    hs = find('game:GetService("ReplicatedStorage").Remotes.Buy.OnServerEvent:Connect(function(p) end)')
+    assert hs[0].remote == 'game:GetService("ReplicatedStorage").Remotes.Buy'
+    hs = find("script.Parent.Fire.OnServerEvent:Connect(function(p) end)")
+    assert hs[0].remote == "script.Parent.Fire"
+
+
+def test_on_server_invoke():
+    hs = find("local x = 1\nrf.OnServerInvoke = function(player, item)\n  return 1\nend")
+    assert len(hs) == 1
+    assert (hs[0].kind, hs[0].remote, hs[0].params, hs[0].line) == ("invoke", "rf", ["player", "item"], 2)
+    assert body_text(hs[0]) == "return 1"
+
+
+def test_named_function_above_and_below():
+    above = "local function h(p, x)\n  print(x)\nend\nr.OnServerEvent:Connect(h)"
+    below = "r.OnServerInvoke = h\nlocal function h(p, x)\n  print(x)\nend"
+    for src in (above, below):
+        hs = find(src)
+        assert len(hs) == 1 and hs[0].params == ["p", "x"]
+        assert body_text(hs[0]) == "print ( x )"
+    assert find(above)[0].line == 4
+
+
+def test_named_variants():
+    src = "function h(p) end\nr.OnServerEvent:Connect(h)"
+    assert len(find(src)) == 1
+    src = "local h = function(p, a) end\nr.OnServerEvent:Connect(h)"
+    assert find(src)[0].params == ["p", "a"]
+    src = "function Module.onBuy(p, a) end\nr.OnServerEvent:Connect(Module.onBuy)"
+    assert find(src)[0].params == ["p", "a"]
+    src = "function Module:onBuy(p, a) end\nr.OnServerEvent:Connect(Module.onBuy)"
+    assert find(src)[0].params == ["p", "a"]
+
+
+def test_unresolved_is_skipped():
+    assert find("r.OnServerEvent:Connect(missing)") == []
+    assert find("r.OnServerEvent:Connect(Mod.missing)") == []
+    assert find("r.OnServerEvent:Connect(") == []
+
+
+def test_nested_blocks_balance():
+    src = """r.OnServerEvent:Connect(function(p, n)
+  if n then return end
+  for i = 1, n do
+    while true do
+      repeat n -= 1 until n < 0
+      if a then x() elseif b then y() else z() end
+    end
+  end
+  local f = function() return 1 end
+  do print(1) end
+end)
+after()"""
+    hs = find(src)
+    assert body_text(hs[0]).endswith("do print ( 1 ) end")
+    assert "after" not in body_text(hs[0])
+
+
+def test_typed_params_and_return_type():
+    src = "r.OnServerEvent:Connect(function(player: Player, amount: number?, t: {[string]: number}, ...: any): number\n  return 1\nend)"
+    h = find(src)[0]
+    assert h.params == ["player", "amount", "t", "..."]
+    assert body_text(h) == "return 1"
+
+
+def test_generics_and_function_type_return():
+    src = "local function h<T>(p: Player, cb: (a: number) -> T): (number) -> string\n  return f\nend\nr.OnServerEvent:Connect(h)"
+    h = find(src)[0]
+    assert h.params == ["p", "cb"]
+    assert body_text(h) == "return f"
+
+
+def test_if_expression_has_no_end():
+    src = "r.OnServerEvent:Connect(function(p)\n  local v = if p then 1 else 2\n  return v\nend)\nnext()"
+    h = find(src)[0]
+    assert body_text(h) == "local v = if p then 1 else 2 return v"
+
+
+def test_comments_kept_in_body():
+    src = "r.OnServerEvent:Connect(function(p)\n  -- note\n  x()\nend)"
+    assert any(t.kind == "comment" for t in find(src)[0].body)
+
+
+def test_nested_handler_in_loop():
+    src = "for _, r in remotes do\n  r.OnServerEvent:Connect(function(p)\n    x()\n  end)\nend"
+    hs = find(src)
+    assert len(hs) == 1 and hs[0].remote == "r" and hs[0].line == 2
+
+
+def test_no_bindings():
+    assert find("local x = 1\nprint(x)") == []
+    assert find("") == []
+
+
+def test_match_block_end():
+    toks = tokenize("function f() if a then return end end x")
+    assert toks[match_block_end(toks, 0)].value == "end"
+    assert match_block_end(toks, 0) == len(toks) - 2
+    toks = tokenize("repeat x() until y z")
+    assert toks[match_block_end(toks, 0)].value == "until"
+    toks = tokenize("for i = 1, 2 do if a then end end")
+    assert match_block_end(toks, 0) == len(toks) - 1
+    toks = tokenize("function f() if a then")
+    assert match_block_end(toks, 0) == len(toks) - 1
