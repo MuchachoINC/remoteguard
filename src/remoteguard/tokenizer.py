@@ -20,10 +20,11 @@ OPERATORS = ["...", "..=", "//=", "==", "~=", "<=", ">=", "+=", "-=", "*=", "/="
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _NUMBER = re.compile(
-    r"0[xX][0-9a-fA-F_]+(?:\.[0-9a-fA-F_]*)?(?:[pP][+-]?\d+)?"
+    r"0[xX][0-9a-fA-F_]+(?:\.[0-9a-fA-F_]*)?(?:[pP][+-]?[0-9]+)?"
     r"|0[bB][01_]+"
-    r"|(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:[eE][+-]?\d+)?"
+    r"|(?:[0-9][0-9_]*\.?[0-9_]*|\.[0-9][0-9_]*)(?:[eE][+-]?[0-9]+)?"
 )
+_DIGITS = "0123456789"
 _LONG_OPEN = re.compile(r"\[(=*)\[")
 
 
@@ -94,7 +95,6 @@ def tokenize_with_warnings(source: str) -> tuple[list[Token], list[str]]:
 
         if src.startswith("--", i):
             m = _LONG_OPEN.match(src, i + 2)
-            end = -1
             if m:
                 end = long_bracket_end(m.end(), len(m.group(1)))
                 if end < 0:
@@ -122,7 +122,7 @@ def tokenize_with_warnings(source: str) -> tuple[list[Token], list[str]]:
             emit("string", i, end, start_line, col)
             advance_lines(i, end)
             i = end
-        elif ch.isdigit() or (ch == "." and i + 1 < n and src[i + 1].isdigit()):
+        elif ch in _DIGITS or (ch == "." and i + 1 < n and src[i + 1] in _DIGITS):
             m = _NUMBER.match(src, i)
             end = m.end()
             emit("number", i, end, start_line, col)

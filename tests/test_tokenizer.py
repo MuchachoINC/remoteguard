@@ -63,3 +63,8 @@ def test_keywords_and_stray_chars():
     assert "continue" in KEYWORDS
     toks = tokenize("a ? $ b")
     assert [t.value for t in toks] == ["a", "?", "$", "b"]
+
+
+def test_unicode_digit_like_chars_do_not_crash():
+    assert tokenize("x = ² .²") is not None
+    assert tokenize("a = .²") is not None
