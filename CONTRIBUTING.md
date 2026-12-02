@@ -1,6 +1,6 @@
 # Contributing
 
-Use Python 3.9 or later and run the tests from the repository root.
+Use Python 3.10 or later and run the tests from the repository root.
 
 ```sh
 python -m venv .venv

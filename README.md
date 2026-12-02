@@ -26,7 +26,7 @@ See the [offline fixtures](examples/vulnerable-game) and their [expected report]
 
 ## Install
 
-Use Python 3.9 or newer. In a checkout, install locally with:
+Use Python 3.10 or newer. In a checkout, install locally with:
 
 ```sh
 python -m pip install .
