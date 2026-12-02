@@ -2,6 +2,12 @@
 
 RemoteGuard scans Roblox Luau source for server-side RemoteEvent and RemoteFunction handlers that trust client input.
 
+Exploiters can fire any RemoteEvent with any arguments. RemoteGuard finds the handlers that believe them: unchecked types, unbounded numbers, client-picked Instances, client-chosen lookup keys and missing cooldowns. It runs offline with no dependencies and fits into CI.
+
+![RemoteGuard scanning the example game and reporting 7 findings](docs/demo.png)
+
+Tested on 8 open-source Roblox projects with no crashes and no false high-severity alarms.
+
 ## Before and after
 
 The offline shop fixture copies an unchecked amount into a local preview table.
