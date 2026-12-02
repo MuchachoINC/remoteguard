@@ -1,0 +1,107 @@
+# Rules
+
+Use the findings to locate the server-side checks that need attention. For the underlying Roblox guidance, see [Securing the client-server boundary](https://create.roblox.com/docs/scripting/security/client-server-boundary).
+
+## RG001
+
+**Client argument used before a type check · High**
+
+Arithmetic on an unchecked amount or field access on an unchecked payload can fail or select an unintended code path. A Luau type annotation describes the value to the type checker. Add a runtime check before using it. Calls that cross a file boundary can receive a lower severity when the scanner cannot see the validator.
+
+```luau
+if typeof(itemId) ~= "string" or #itemId > 32 then
+    return
+end
+local item = catalog[itemId]
+```
+
+## RG002
+
+**Client number reaches a sensitive operation without a bound check · High**
+
+A type check alone still admits negative, fractional, infinite, and NaN values. Check both type and bounds before the value affects a resource. Derive prices, rewards, and other authoritative values on the server.
+
+```luau
+if typeof(quantity) ~= "number" then
+    return
+end
+if quantity ~= quantity or quantity < 1 or quantity > 10 or quantity % 1 ~= 0 then
+    return
+end
+local total = serverUnitPrice * quantity
+```
+
+## RG003
+
+**Client Instance used without an ownership or class check · High**
+
+Reading or acting on a supplied Instance assumes it belongs to the relevant player or container. Check the runtime type, the expected class, and the relationship required by the operation.
+
+```luau
+local backpack = player:FindFirstChildOfClass("Backpack")
+if not backpack or typeof(item) ~= "Instance" then
+    return
+end
+if not item:IsA("Tool") or not item:IsDescendantOf(backpack) then
+    return
+end
+local label = item.Name
+```
+
+## RG004
+
+**Client data reaches a code execution or lookup sink · Critical**
+
+An unrestricted lookup lets the client choose the target. Keep the set of choices in a server-owned table, check the key, and enforce permissions before any privileged operation.
+
+```luau
+local labels = { Help = "Display help", Status = "Display status" }
+if typeof(key) ~= "string" then
+    return
+end
+local label = labels[key]
+if label == nil then
+    return
+end
+```
+
+## RG005
+
+**No rate limit or cooldown · Medium**
+
+Each request costs server work, including requests that would pass validation. Keep the rate limit on the server and apply it before expensive work. Choose the duration per operation.
+
+```luau
+-- Declare once outside the handler.
+local lastUsed = setmetatable({}, { __mode = "k" })
+
+-- Inside the handler.
+local now = os.clock()
+local last = lastUsed[player]
+if last and now - last < 0.5 then
+    return
+end
+lastUsed[player] = now
+```
+
+## RG006
+
+**Server calls InvokeClient · Medium**
+
+A synchronous client reply can leave the server thread waiting indefinitely. Send notifications asynchronously. If the client must reply, use a separate event with a time limit and validate the reply on the server.
+
+```luau
+statusEvent:FireClient(player, displayStatus)
+```
+
+## RG007
+
+**Client-controlled player parameter · Low**
+
+Roblox supplies the sender in the first argument position. A later player-like argument may represent a client-selected target. For sender-scoped work, use the first argument. For an operation targeting another player, resolve and authorize that target on the server.
+
+```luau
+refreshEvent.OnServerEvent:Connect(function(player)
+    refreshFor(player)
+end)
+```

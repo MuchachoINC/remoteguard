@@ -1,0 +1,63 @@
+name: RemoteGuard
+description: Scan local Roblox Luau source and write a SARIF report.
+inputs:
+  version:
+    description: Exact published RemoteGuard package version.
+    required: true
+  path:
+    description: Luau source file or folder to scan.
+    default: "."
+  fail-on:
+    description: Lowest severity that fails the scan.
+    default: "high"
+  upload-sarif:
+    description: Upload findings to enabled GitHub code scanning.
+    default: "false"
+outputs:
+  sarif-file:
+    description: Path to the generated SARIF file on the runner.
+    value: ${{ steps.scan.outputs.sarif-file }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      with:
+        python-version: "3.13"
+    - name: Install RemoteGuard
+      shell: bash
+      env:
+        REMOTEGUARD_VERSION: ${{ inputs.version }}
+      run: |
+        if [[ ! "$REMOTEGUARD_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+)?$ ]]; then
+          echo "::error::Supply an exact RemoteGuard version, such as 0.1.0."
+          exit 2
+        fi
+        python -I -m pip install --disable-pip-version-check --no-deps -- "remoteguard==$REMOTEGUARD_VERSION"
+    - name: Scan Luau source
+      id: scan
+      shell: bash
+      env:
+        SCAN_PATH: ${{ inputs.path }}
+        SCAN_THRESHOLD: ${{ inputs.fail-on }}
+      run: |
+        report_dir="$(mktemp -d "$RUNNER_TEMP/remoteguard.XXXXXX")"
+        report="$report_dir/findings.sarif"
+        status=0
+        python -I -m remoteguard scan --format sarif \
+          --fail-on "$SCAN_THRESHOLD" --sarif-root "$GITHUB_WORKSPACE" --output "$report" \
+          -- "$SCAN_PATH" || status=$?
+        if [[ "$status" -gt 1 ]]; then
+          exit "$status"
+        fi
+        printf 'sarif-file=%s\nexit-code=%s\n' "$report" "$status" >> "$GITHUB_OUTPUT"
+    - name: Upload SARIF
+      if: ${{ inputs.upload-sarif == 'true' }}
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif-file }}
+    - name: Apply severity threshold
+      if: ${{ steps.scan.outputs.exit-code == '1' }}
+      shell: bash
+      run: |
+        echo "::error::RemoteGuard reported a finding at or above the configured threshold."
+        exit 1
