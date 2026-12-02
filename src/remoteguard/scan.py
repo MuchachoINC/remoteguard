@@ -100,14 +100,17 @@ def scan_path(root: Path, config: Config) -> ScanResult:
         result.files_scanned += 1
         result.warnings.extend(f"{relative}: {warning}" for warning in warnings)
         directives = inline_suppressions(tokens)
+        seen: set[tuple[str, str, int, str, str]] = set()
         for handler in find_handlers(tokens, relative):
             result.handlers += 1
-            result.findings.extend(
-                finding
-                for finding in analyze(handler, source_lines)
-                if finding.rule not in config.ignore
-                and not is_suppressed(finding, source_lines, binding_line=handler.line,
-                                      directives=directives)
-            )
+            for finding in analyze(handler, source_lines):
+                if finding.rule in config.ignore or is_suppressed(
+                    finding, source_lines, binding_line=handler.line, directives=directives
+                ):
+                    continue
+                key = (finding.rule, finding.path, finding.line, finding.remote, finding.message)
+                if key not in seen:
+                    seen.add(key)
+                    result.findings.append(finding)
     result.findings.sort(key=lambda item: (item.path, item.line, item.rule, item.remote))
     return result

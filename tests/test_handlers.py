@@ -43,14 +43,69 @@ def test_on_server_invoke():
     assert body_text(hs[0]) == "return 1"
 
 
-def test_named_function_above_and_below():
-    above = "local function h(p, x)\n  print(x)\nend\nr.OnServerEvent:Connect(h)"
-    below = "r.OnServerInvoke = h\nlocal function h(p, x)\n  print(x)\nend"
-    for src in (above, below):
-        hs = find(src)
-        assert len(hs) == 1 and hs[0].params == ["p", "x"]
-        assert body_text(hs[0]) == "print ( x )"
-    assert find(above)[0].line == 4
+def test_named_function_above_binding():
+    src = "local function h(p, x)\n  print(x)\nend\nr.OnServerEvent:Connect(h)"
+    hs = find(src)
+    assert len(hs) == 1
+    assert hs[0].params == ["p", "x"]
+    assert body_text(hs[0]) == "print ( x )"
+    assert hs[0].line == 4
+
+
+def test_named_function_below_binding_is_out_of_scope():
+    src = "r.OnServerInvoke = h\nlocal function h(p, x)\n  print(x)\nend"
+    assert find(src) == []
+
+
+def test_named_functions_follow_shadowing_and_restore_outer_definition():
+    src = """local function h(player) return "outer" end
+do
+    local function h(player) return "inner" end
+    a.OnServerInvoke = h
+end
+b.OnServerInvoke = h
+local function h(player) return "newer" end
+c.OnServerInvoke = h
+"""
+    assert [(h.remote, body_text(h)) for h in find(src)] == [
+        ("a", 'return "inner"'),
+        ("b", 'return "outer"'),
+        ("c", 'return "newer"'),
+    ]
+
+
+def test_definition_from_sibling_branch_is_not_visible():
+    src = """if ready then
+    local function h(player) end
+else
+    r.OnServerInvoke = h
+end
+"""
+    assert find(src) == []
+
+
+def test_if_expression_does_not_clear_enclosing_branch_locals():
+    src = """if ready then
+    local function h(player) end
+    local size = if compact then 1 elseif small then 2 else if wide then 3 else 4
+    r.OnServerInvoke = h
+end
+"""
+    assert [h.remote for h in find(src)] == ["r"]
+
+
+def test_non_function_local_and_parameter_shadow_handler_name():
+    src = """local function h(player) end
+do
+    local keep, h = 1, nil
+    a.OnServerInvoke = h
+end
+local function setup(h)
+    b.OnServerInvoke = h
+end
+c.OnServerInvoke = h
+"""
+    assert [h.remote for h in find(src)] == ["c"]
 
 
 def test_named_variants():
@@ -134,3 +189,13 @@ def test_match_block_end():
     assert match_block_end(toks, 0) == len(toks) - 1
     toks = tokenize("function f() if a then")
     assert match_block_end(toks, 0) == len(toks) - 1
+
+
+def test_loop_variable_shadows_handler_name_only_in_loop_body():
+    src = """local function h(player) end
+for _, h in callbacks do
+    a.OnServerInvoke = h
+end
+b.OnServerInvoke = h
+"""
+    assert [h.remote for h in find(src)] == ["b"]

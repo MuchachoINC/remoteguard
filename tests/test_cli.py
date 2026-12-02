@@ -14,6 +14,8 @@ end)
 
 
 @pytest.mark.parametrize(("options", "code"), [([], 1), (["--fail-on", "critical"], 0)])
+
+
 def test_scan_exit_depends_on_unfiltered_findings(tmp_path, capsys, options, code):
     (tmp_path / "Menu.luau").write_text(HANDLER, encoding="utf-8")
 
@@ -155,3 +157,60 @@ def test_sarif_root_rebases_results_to_the_checkout(tmp_path, capsys):
     result = json.loads(capsys.readouterr().out)["runs"][0]["results"][0]
     location = result["locations"][0]["physicalLocation"]["artifactLocation"]
     assert location["uri"] == "project/Menu.luau"
+
+
+def test_named_handler_uses_the_definition_in_its_branch(tmp_path, capsys):
+    source = tmp_path / "Branches.luau"
+    source.write_text(
+        '''if first then
+    local function OnServerInvoke(player, choice)
+        return "first"
+    end
+    menu.OnServerInvoke = OnServerInvoke
+elseif second then
+    local function OnServerInvoke(player, choice)
+        return choice + 1
+    end
+    menu.OnServerInvoke = OnServerInvoke
+else
+    local function OnServerInvoke(player, choice)
+        return "third"
+    end
+    menu.OnServerInvoke = OnServerInvoke
+end
+''',
+        encoding="utf-8",
+    )
+
+    assert main(["scan", str(source), "--format", "json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["handlers"] == 3
+    assert [(f["rule"], f["line"], f["remote"]) for f in report["findings"]] == [
+        ("RG001", 8, "menu"),
+    ]
+
+
+def test_repeated_bindings_dedupe_only_identical_findings(tmp_path, capsys):
+    source = tmp_path / "Repeat.luau"
+    source.write_text(
+        """local function handle(player, first, second)
+    return first + second
+end
+menu.OnServerInvoke = handle
+menu.OnServerInvoke = handle
+other.OnServerInvoke = handle
+""",
+        encoding="utf-8",
+    )
+
+    assert main(["scan", str(source), "--format", "json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["handlers"] == 3
+    findings = report["findings"]
+    assert [(f["rule"], f["path"], f["line"], f["remote"]) for f in findings] == [
+        ("RG001", "Repeat.luau", 2, "menu"),
+        ("RG001", "Repeat.luau", 2, "menu"),
+        ("RG001", "Repeat.luau", 2, "other"),
+        ("RG001", "Repeat.luau", 2, "other"),
+    ]
+    assert len({f["message"] for f in findings}) == 2

@@ -1,7 +1,8 @@
 """Find server-side RemoteEvent/RemoteFunction handlers in a token stream."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Iterator
 
 from remoteguard.tokenizer import Token
 
@@ -164,25 +165,90 @@ def _parse_function(nc: list[Token], f: int) -> tuple[list[str], int] | None:
     return params, end
 
 
-def _definitions(nc: list[Token]) -> dict[str, int]:
-    """Map function names (`h`, `Module.onBuy`) to their `function` token index."""
-    defs: dict[str, int] = {}
-    for i, tok in enumerate(nc):
-        if not _is(tok, "function"):
-            continue
-        j = i + 1
-        name = ""
-        while j < len(nc) and (nc[j].kind == "name" or (nc[j].kind == "op" and nc[j].value in (".", ":"))):
-            name += "." if nc[j].value == ":" else nc[j].value
-            j += 1
-        if not name and i >= 2 and _is(nc[i - 1], "="):
-            start = _expr_start(nc, i - 2)
-            chain = nc[start:i - 1]
-            if chain and all(t.kind == "name" or t.value == "." for t in chain):
-                name = "".join(t.value for t in chain)
+def _definition_name(nc: list[Token], i: int) -> str:
+    parts = []
+    j = i + 1
+    while j < len(nc) and (nc[j].kind == "name" or (nc[j].kind == "op" and nc[j].value in (".", ":"))):
+        parts.append(nc[j].value.replace(":", "."))
+        j += 1
+    if parts:
+        return "".join(parts)
+    if i >= 2 and _is(nc[i - 1], "="):
+        start = _expr_start(nc, i - 2)
+        chain = nc[start:i - 1]
+        if all(t.kind == "name" or _is(t, ".") for t in chain):
+            return "".join(t.value for t in chain)
+    return ""
+
+
+def _local_names(nc: list[Token], i: int) -> Iterator[str]:
+    while i < len(nc) and nc[i].kind == "name":
+        yield nc[i].value
+        i += 1
+        if i < len(nc) and _is(nc[i], ":"):
+            i = _skip_type(nc, i + 1)
+        if i == len(nc) or not _is(nc[i], ","):
+            break
+        i += 1
+
+
+@dataclass
+class _Scope:
+    kind: str
+    names: dict[str, int | None] = field(default_factory=dict)
+
+
+def _observe_scope(
+    nc: list[Token], i: int, scopes: list[_Scope], expression_start: int
+) -> int:
+    # Expression branches do not introduce statement scopes.
+    tok = nc[i]
+    if tok.kind != "keyword":
+        return expression_start
+
+    scope = scopes[-1]
+    if tok.value == "local":
+        scope.names.update(dict.fromkeys(_local_names(nc, i + 1)))
+    elif tok.value == "function":
+        name = _definition_name(nc, i)
         if name:
-            defs.setdefault(name, i)
-    return defs
+            scope.names[name] = i
+        parsed = _parse_function(nc, i)
+        names = dict.fromkeys(parsed[0]) if parsed is not None else {}
+        scopes.append(_Scope("function", names))
+    elif tok.value == "if":
+        prev = nc[i - 1] if i else None
+        expression = _is_expr_if(prev) or i == expression_start or (
+            scope.kind == "if-expression" and prev is not None and _is(prev, "then")
+        )
+        scopes.append(_Scope("if-expression" if expression else "if"))
+    elif tok.value in ("else", "elseif"):
+        if scope.kind == "if":
+            scope.names.clear()
+        elif scope.kind == "if-expression" and tok.value == "else":
+            scopes.pop()
+            expression_start = i + 1
+    elif tok.value == "for":
+        scopes.append(_Scope("for-header", dict.fromkeys(_local_names(nc, i + 1))))
+    elif tok.value == "do" and scope.kind == "for-header":
+        scope.kind = "do"
+    elif tok.value in ("do", "repeat"):
+        scopes.append(_Scope(tok.value))
+    elif tok.value in ("end", "until") and len(scopes) > 1:
+        scopes.pop()
+    return expression_start
+
+
+def _visible_function(name: str, scopes: list[_Scope]) -> int | None:
+    root = name.partition(".")[0]
+    for scope in reversed(scopes):
+        if scope.kind == "for-header":
+            continue
+        if name in scope.names:
+            return scope.names[name]
+        if root in scope.names:
+            return None
+    return None
 
 
 def _name_chain(nc: list[Token], p: int) -> tuple[str, int]:
@@ -201,9 +267,11 @@ def _name_chain(nc: list[Token], p: int) -> tuple[str, int]:
 def find_handlers(tokens: list[Token], path: str) -> list[Handler]:
     orig = [i for i, t in enumerate(tokens) if t.kind != "comment"]
     nc = [tokens[i] for i in orig]
-    defs = _definitions(nc)
+    scopes = [_Scope("file")]
+    expression_start = -1
     handlers: list[Handler] = []
     for i, tok in enumerate(nc):
+        expression_start = _observe_scope(nc, i, scopes, expression_start)
         if tok.kind != "name" or tok.value not in ("OnServerEvent", "OnServerInvoke"):
             continue
         if i < 2 or not _is(nc[i - 1], "."):
@@ -223,9 +291,9 @@ def find_handlers(tokens: list[Token], path: str) -> list[Handler]:
             f = arg
         else:
             name, _ = _name_chain(nc, arg)
-            if name not in defs:
+            f = _visible_function(name, scopes)
+            if f is None:
                 continue
-            f = defs[name]
         parsed = _parse_function(nc, f)
         if parsed is None:
             continue
