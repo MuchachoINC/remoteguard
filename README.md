@@ -50,6 +50,8 @@ remoteguard rules
 
 The scanner reads local UTF-8 Lua and Luau source. It skips linked entries inside scanned folders and generated directories named `.git`, `node_modules`, `Packages`, `DevPackages`, or `_Index`. It warns on stderr for decoding errors, files at or above 5,000,000 bytes, and tokenizer warnings. Reports go to stdout unless you pass `--output`. Text uses color on a terminal and accepts `--no-color`.
 
+The scanner warns and skips a handler when its body exceeds 500 nested blocks. It continues scanning other handlers in the same file.
+
 The exit code is 0 when no reported finding meets the severity threshold, 1 when at least one does, and 2 on a usage or I/O error. The default threshold is `high`. Use `--fail-on low|medium|high|critical` to override it.
 
 ### Configuration and suppressions
@@ -63,6 +65,13 @@ fail_on = "high"
 ```
 
 Exclusions are case-sensitive glob patterns matched against slash-separated paths relative to the scan root. Wildcards can span separators. To suppress a finding for one handler, place `-- remoteguard: ignore RG005` on the binding line or the line above. A comma-separated list suppresses those rules. Leaving the list empty suppresses every rule for that handler.
+
+For an intentionally high-rate input remote, use a targeted suppression after verifying the server limits the work.
+
+```luau
+-- remoteguard: ignore RG005
+inputRemote.OnServerEvent:Connect(handleInput)
+```
 
 ### Baseline existing findings
 

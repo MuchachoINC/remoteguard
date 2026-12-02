@@ -199,3 +199,15 @@ end
 b.OnServerInvoke = h
 """
     assert [h.remote for h in find(src)] == ["b"]
+
+
+def test_named_handler_depth_limit_keeps_the_boundary():
+    for depth, expected_handlers in [(500, 1), (501, 0)]:
+        src = (
+            "local function callback(player)\n"
+            + "if ready then\n" * depth
+            + "end\n" * depth
+            + "end\n"
+            + "remote.OnServerInvoke = callback\n"
+        )
+        assert len(find(src)) == expected_handlers

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from time import perf_counter
 
 import pytest
 
@@ -214,3 +215,32 @@ other.OnServerInvoke = handle
         ("RG001", "Repeat.luau", 2, "other"),
     ]
     assert len({f["message"] for f in findings}) == 2
+
+
+def test_scan_skips_a_3000_deep_handler_and_continues(tmp_path, capsys):
+    source = tmp_path / "Deep.luau"
+    source.write_text(
+        "deep.OnServerInvoke = function(player, choice)\n"
+        + "if choice then\n" * 3000
+        + 'return "preview"\n'
+        + "end\n" * 3000
+        + 'end\n'
+        + "other.OnServerInvoke = function(player, selection)\n"
+        + "    return selection + 1\n"
+        + "end\n",
+        encoding="utf-8",
+    )
+
+    started = perf_counter()
+    code = main(["scan", str(source), "--format", "json"])
+    elapsed = perf_counter() - started
+
+    assert elapsed < 2, f"3,000 nested blocks took {elapsed:.3f} seconds"
+    assert code == 1
+    captured = capsys.readouterr()
+    warning = "Deep.luau: line 1: skipped remote handler because block nesting exceeds 500"
+    assert f"warning: {warning}" in captured.err
+    report = json.loads(captured.out)
+    assert report["warnings"] == [warning]
+    assert report["handlers"] == 1
+    assert [(f["rule"], f["remote"]) for f in report["findings"]] == [("RG001", "other")]

@@ -98,10 +98,11 @@ def scan_path(root: Path, config: Config) -> ScanResult:
         tokens, warnings = tokenize_with_warnings(source)
         source_lines = source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
         result.files_scanned += 1
+        handlers = find_handlers(tokens, relative, warnings=warnings)
         result.warnings.extend(f"{relative}: {warning}" for warning in warnings)
         directives = inline_suppressions(tokens)
         seen: set[tuple[str, str, int, str, str]] = set()
-        for handler in find_handlers(tokens, relative):
+        for handler in handlers:
             result.handlers += 1
             for finding in analyze(handler, source_lines):
                 if finding.rule in config.ignore or is_suppressed(

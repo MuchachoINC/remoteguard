@@ -7,6 +7,7 @@ from typing import Iterator
 from remoteguard.tokenizer import Token
 
 _CONNECT_METHODS = frozenset({"Connect", "Once", "ConnectParallel"})
+_MAX_HANDLER_NESTING = 500
 _OPENERS = frozenset({"function", "if", "do", "repeat"})
 # After these an `if` starts an expression (`x = if a then b else c`), not a block.
 _EXPR_KEYWORDS = frozenset({"return", "and", "or", "not", "in"})
@@ -36,8 +37,8 @@ def _is_expr_if(prev: Token | None) -> bool:
     return prev.kind == "keyword" and prev.value in _EXPR_KEYWORDS
 
 
-def match_block_end(tokens: list[Token], start_index: int) -> int:
-    """Index of the `end` (or `until`) closing the block opened at start_index."""
+def match_block_end(tokens: list[Token], start_index: int, *, max_depth: int | None = None) -> int:
+    """Index of the closing token, or -1 if the optional depth limit is exceeded."""
     last = len(tokens) - 1
     depth = 0
     prev: Token | None = None
@@ -48,6 +49,8 @@ def match_block_end(tokens: list[Token], start_index: int) -> int:
         if tok.kind == "keyword":
             if tok.value in _OPENERS and not (tok.value == "if" and _is_expr_if(prev)):
                 depth += 1
+                if max_depth is not None and depth > max_depth:
+                    return -1
             elif tok.value in ("end", "until"):
                 depth -= 1
                 if depth <= 0:
@@ -264,7 +267,9 @@ def _name_chain(nc: list[Token], p: int) -> tuple[str, int]:
     return name, p
 
 
-def find_handlers(tokens: list[Token], path: str) -> list[Handler]:
+def find_handlers(
+    tokens: list[Token], path: str, *, warnings: list[str] | None = None
+) -> list[Handler]:
     orig = [i for i, t in enumerate(tokens) if t.kind != "comment"]
     nc = [tokens[i] for i in orig]
     scopes = [_Scope("file")]
@@ -298,7 +303,15 @@ def find_handlers(tokens: list[Token], path: str) -> list[Handler]:
         if parsed is None:
             continue
         params, header_end = parsed
-        end_idx = match_block_end(tokens, orig[f])
+        # The outer function itself does not count toward the nested-block limit.
+        end_idx = match_block_end(tokens, orig[f], max_depth=_MAX_HANDLER_NESTING + 1)
+        if end_idx < 0:
+            if warnings is not None:
+                warnings.append(
+                    f"line {tok.line}: skipped remote handler because block nesting "
+                    f"exceeds {_MAX_HANDLER_NESTING}"
+                )
+            continue
         body = tokens[orig[header_end] + 1:end_idx]
         remote = "".join(t.value for t in nc[_expr_start(nc, i - 2):i - 1])
         handlers.append(Handler(remote, kind, params, body, tok.line, path))
