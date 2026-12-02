@@ -1,0 +1,45 @@
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from hashlib import sha256
+
+import pytest
+
+from remoteguard.rules import Finding
+
+
+FINDING = Finding("RG001", "high", "src/Shop.luau", 2, "Shop", "", "", "local x = value")
+
+
+def test_fingerprint_ignores_line_movement_and_collapses_whitespace():
+    from remoteguard.baseline import fingerprint
+
+    moved = replace(FINDING, line=12, path=r"src\Shop.luau", snippet="  local x  =\tvalue ")
+    expected = sha256(b"RG001|src/Shop.luau|Shop|local x = value").hexdigest()
+    assert fingerprint(FINDING) == fingerprint(moved) == expected
+
+
+def test_baseline_round_trip_leaves_new_finding(tmp_path):
+    from remoteguard.baseline import fingerprint, load_baseline, write_baseline
+
+    path = tmp_path / "baseline.json"
+    write_baseline(path, [FINDING, FINDING])
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert raw == {"version": 1, "fingerprints": [fingerprint(FINDING)]}
+
+    previous = load_baseline(path)
+    moved = replace(FINDING, line=20)
+    new = replace(FINDING, remote="Trade")
+    assert [item for item in [moved, new] if fingerprint(item) not in previous] == [new]
+
+
+@pytest.mark.parametrize("body", ["[", "[]", '{"version": true, "fingerprints": []}',
+                                   '{"version": 1, "fingerprints": ["bad"]}'])
+def test_invalid_baseline_fails_with_path(tmp_path, body):
+    from remoteguard.baseline import load_baseline
+
+    path = tmp_path / "invalid.json"
+    path.write_text(body, encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid.json"):
+        load_baseline(path)
