@@ -1,20 +1,107 @@
 from __future__ import annotations
 
 import argparse
+import sys
+from dataclasses import replace
+from pathlib import Path
 
 from remoteguard import __version__
+from remoteguard.baseline import fingerprint, load_baseline, write_baseline
+from remoteguard.config import SEVERITIES, load_config
+from remoteguard.report import render_json, render_sarif, render_text, terminal_text
+from remoteguard.rules import RULES
+from remoteguard.scan import SOURCE_EXTENSIONS, scan_path
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="remoteguard",
+        description="Scan Roblox Luau code for insecure server remote handlers.",
+    )
+    parser.add_argument("--version", action="version", version=f"remoteguard {__version__}")
+    commands = parser.add_subparsers(dest="command", required=True)
+    scan = commands.add_parser("scan", help="Scan a Luau source file or directory.")
+    scan.add_argument("path", type=Path)
+    scan.add_argument("--format", choices=("text", "json", "sarif"), default="text")
+    scan.add_argument("--output", type=Path, metavar="FILE", help="Write the report to this file.")
+    scan.add_argument("--fail-on", choices=SEVERITIES, metavar="SEV")
+    scan.add_argument("--baseline", type=Path, metavar="FILE", help="Hide previously recorded findings.")
+    scan.add_argument("--write-baseline", type=Path, metavar="FILE", help="Record all current findings.")
+    scan.add_argument("--sarif-root", type=Path, metavar="PATH", help="Base directory for SARIF paths.")
+    scan.add_argument("--no-color", action="store_true", help="Disable color in text output.")
+    commands.add_parser("rules", help="List available rules.")
+    return parser
+
+
+def _check_destinations(args: argparse.Namespace, target: Path, root: Path) -> None:
+    protected = {(root / "remoteguard.toml").resolve()}
+    if target.is_file():
+        protected.add(target)
+    def is_source_output(path: Path) -> bool:
+        return target.is_dir() and path.is_relative_to(target) and path.suffix.lower() in SOURCE_EXTENSIONS
+
+    baseline_output = args.write_baseline.resolve() if args.write_baseline is not None else None
+    if baseline_output is not None and (baseline_output in protected or is_source_output(baseline_output)):
+        raise ValueError("baseline output would overwrite a scan input")
+    if args.output is not None:
+        report_output = args.output.resolve()
+        if args.baseline is not None:
+            protected.add(args.baseline.resolve())
+        if report_output in protected or report_output == baseline_output or is_source_output(report_output):
+            raise ValueError("report output would overwrite a scan input or baseline")
+
+
+def _scan(args: argparse.Namespace) -> int:
+    target = args.path.resolve(strict=True)
+    root = target if target.is_dir() else target.parent
+    _check_destinations(args, target, root)
+    config = load_config(root)
+    baseline = load_baseline(args.baseline) if args.baseline is not None else set()
+    result = scan_path(target, config)
+    if baseline:
+        findings = [finding for finding in result.findings if fingerprint(finding) not in baseline]
+        active = replace(result, findings=findings)
+    else:
+        active = result
+
+    if args.format == "json":
+        report = render_json(active)
+    elif args.format == "sarif":
+        if args.sarif_root is None:
+            report = render_sarif(active, root)
+        else:
+            sarif_root = args.sarif_root.resolve(strict=True)
+            if not sarif_root.is_dir():
+                raise ValueError("SARIF root must be a directory")
+            report = render_sarif(active, sarif_root, source_root=root)
+    else:
+        color = args.output is None and not args.no_color and sys.stdout.isatty()
+        report = render_text(active, color)
+
+    for warning in result.warnings:
+        print(f"warning: {terminal_text(warning)}", file=sys.stderr)
+    if args.write_baseline is not None:
+        write_baseline(args.write_baseline, result.findings)
+    if args.output is None:
+        sys.stdout.write(report)
+    else:
+        args.output.write_text(report, encoding="utf-8")
+
+    threshold = SEVERITIES.index(args.fail_on or config.fail_on)
+    return int(any(SEVERITIES.index(finding.severity) >= threshold for finding in active.findings))
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="remoteguard",
-        description="Scan Roblox Luau code for insecure RemoteEvent handlers.",
-    )
-    parser.add_argument(
-        "--version", action="version", version=f"remoteguard {__version__}"
-    )
     try:
-        parser.parse_args(argv)
+        args = _parser().parse_args(argv)
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 2
-    return 0
+    if args.command == "rules":
+        for rule, (severity, title) in RULES.items():
+            print(f"{rule} [{severity}] {title}")
+        return 0
+    try:
+        return _scan(args)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"remoteguard: {terminal_text(str(exc))}", file=sys.stderr)
+        return 2

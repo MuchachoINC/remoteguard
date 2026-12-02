@@ -1,0 +1,157 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from remoteguard.cli import main
+
+
+HANDLER = """Menu.OnServerEvent:Connect(function(player, selection)
+    local nextSelection = selection + 1
+end)
+"""
+
+
+@pytest.mark.parametrize(("options", "code"), [([], 1), (["--fail-on", "critical"], 0)])
+def test_scan_exit_depends_on_unfiltered_findings(tmp_path, capsys, options, code):
+    (tmp_path / "Menu.luau").write_text(HANDLER, encoding="utf-8")
+
+    assert main(["scan", str(tmp_path), *options]) == code
+    assert "Menu.luau:2" in capsys.readouterr().out
+
+
+def test_scan_missing_path_is_an_io_error(tmp_path, capsys):
+    assert main(["scan", str(tmp_path / "missing")]) == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "missing" in captured.err
+
+
+def test_scan_requires_path(capsys):
+    assert main(["scan"]) == 2
+    assert "usage:" in capsys.readouterr().err
+
+
+def test_empty_folder(tmp_path, capsys):
+    assert main(["scan", str(tmp_path)]) == 0
+    assert capsys.readouterr().out.strip() == "No remote handlers found."
+
+
+def test_scan_skips_bad_utf8_and_large_files(tmp_path, capsys):
+    (tmp_path / "Bad.luau").write_bytes(b"\xff")
+    with (tmp_path / "Large.lua").open("wb") as handle:
+        handle.truncate(5_000_000)
+    (tmp_path / "Parse.luau").write_text("local name = 'unfinished", encoding="utf-8")
+
+    assert main(["scan", str(tmp_path), "--format", "json"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["files_scanned"] == 1
+    assert "Bad.luau" in captured.err and "UTF-8" in captured.err
+    assert "Large.lua" in captured.err and "size" in captured.err
+    assert "Parse.luau: line 1: unterminated string" in captured.err
+
+
+def test_scan_excludes_generated_dirs_and_config_globs(tmp_path, capsys):
+    for name in [".git", "node_modules", "Packages", "DevPackages", "_Index", "tests", "src"]:
+        folder = tmp_path / name / "nested"
+        folder.mkdir(parents=True)
+        (folder / "Menu.lua").write_text(HANDLER, encoding="utf-8")
+
+    (tmp_path / "src" / "native.txt").write_text(HANDLER, encoding="utf-8")
+    (tmp_path / "remoteguard.toml").write_text(
+        'exclude = ["tests/**"]\nignore = ["RG001"]\nfail_on = "medium"\n', encoding="utf-8"
+    )
+
+    assert main(["scan", str(tmp_path), "--format", "json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["files_scanned"] == report["handlers"] == 1
+    assert [(row["path"], row["rule"]) for row in report["findings"]] == [
+        ("src/nested/Menu.lua", "RG005")
+    ]
+
+
+def test_single_file_scan_uses_binding_suppressions_and_parent_config(tmp_path, capsys):
+    source = tmp_path / "Menu.luau"
+    source.write_bytes(("-- remoteguard: ignore RG001\n" + HANDLER).replace("\n", "\r\n").encode())
+    (tmp_path / "remoteguard.toml").write_text('fail_on = "medium"\n', encoding="utf-8")
+
+    assert main(["scan", str(source), "--format", "json"]) == 1
+    findings = json.loads(capsys.readouterr().out)["findings"]
+    assert [(row["path"], row["rule"], row["line"]) for row in findings] == [
+        ("Menu.luau", "RG005", 2)
+    ]
+
+
+def test_output_file_receives_report_without_stdout(tmp_path, capsys):
+    source = tmp_path / "Menu.luau"
+    source.write_text(HANDLER, encoding="utf-8")
+    output = tmp_path / "audit.sarif"
+
+    assert main(["scan", str(source), "--format", "sarif", "--output", str(output)]) == 1
+    assert not capsys.readouterr().out
+    assert json.loads(output.read_text(encoding="utf-8"))["version"] == "2.1.0"
+    assert {path.name for path in tmp_path.iterdir()} == {"Menu.luau", "audit.sarif"}
+
+
+def test_output_cannot_overwrite_the_scan_input(tmp_path, capsys):
+    source = tmp_path / "Menu.luau"
+    source.write_text(HANDLER, encoding="utf-8")
+
+    assert main(["scan", str(source), "--output", str(source)]) == 2
+    assert source.read_text(encoding="utf-8") == HANDLER
+    assert capsys.readouterr().err
+
+
+def test_baseline_is_applied_before_exit_threshold(tmp_path, capsys):
+    source = tmp_path / "Menu.luau"
+    source.write_text(HANDLER, encoding="utf-8")
+    baseline = tmp_path / "baseline.json"
+
+    assert main(["scan", str(source), "--write-baseline", str(baseline)]) == 1
+    capsys.readouterr()
+    source.write_text("\n" * 10 + HANDLER, encoding="utf-8")
+    assert main(["scan", str(source), "--baseline", str(baseline), "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out)["findings"] == []
+
+    source.write_text(HANDLER + HANDLER.replace("Menu", "Map"), encoding="utf-8")
+    assert main(["scan", str(source), "--baseline", str(baseline), "--format", "json"]) == 1
+    rows = json.loads(capsys.readouterr().out)["findings"]
+    assert {row["remote"] for row in rows} == {"Map"}
+
+
+def test_invalid_config_does_not_create_output(tmp_path, capsys):
+    (tmp_path / "remoteguard.toml").write_text('fail_on = "urgent"', encoding="utf-8")
+    output = tmp_path / "report.json"
+
+    assert main(["scan", str(tmp_path), "--output", str(output)]) == 2
+    assert not output.exists()
+    assert "remoteguard.toml" in capsys.readouterr().err
+
+
+def test_rules_lists_every_rule(capsys):
+    assert main(["rules"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split()[0] for line in lines] == [f"RG{n:03}" for n in range(1, 8)]
+
+
+def test_directory_scan_cannot_overwrite_an_existing_source(tmp_path, capsys):
+    source = tmp_path / "Menu.luau"
+    source.write_text(HANDLER, encoding="utf-8")
+
+    assert main(["scan", str(tmp_path), "--output", str(source)]) == 2
+    assert source.read_text(encoding="utf-8") == HANDLER
+    assert "overwrite" in capsys.readouterr().err
+
+
+def test_sarif_root_rebases_results_to_the_checkout(tmp_path, capsys):
+    source_root = tmp_path / "project"
+    source_root.mkdir()
+    (source_root / "Menu.luau").write_text(HANDLER, encoding="utf-8")
+
+    assert main([
+        "scan", str(source_root), "--format", "sarif", "--sarif-root", str(tmp_path),
+    ]) == 1
+    result = json.loads(capsys.readouterr().out)["runs"][0]["results"][0]
+    location = result["locations"][0]["physicalLocation"]["artifactLocation"]
+    assert location["uri"] == "project/Menu.luau"
