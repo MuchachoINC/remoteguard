@@ -103,3 +103,25 @@ def test_rojo_reports_failed_read_and_continues_with_other_files(tmp_path, capsy
     assert main(["scan", str(tmp_path), "--rojo-sourcemap", str(path), "--strict", "--format", "json"]) == 2
     report = json.loads(capsys.readouterr().out)
     assert report["coverage"] == {"first.lua": "skipped: file unavailable", "second.lua": "scanned"}
+
+
+def test_rojo_map_can_use_the_selected_projects_unresolved_spelling(tmp_path, capsys, monkeypatch):
+    project = tmp_path / "expanded" / "project"
+    project.mkdir(parents=True)
+    path = write_map(project, mapped("server.lua"))
+    write_source(project, "server.lua")
+    alias = tmp_path / "short" / "project"
+    original_lstat = type(project).lstat
+    original_resolve = type(project).resolve
+
+    def lstat(selected):
+        return original_lstat(project if selected == alias else selected)
+
+    def resolve(selected, *args, **kwargs):
+        return original_resolve(project if selected == alias else selected, *args, **kwargs)
+
+    monkeypatch.setattr(type(project), "lstat", lstat)
+    monkeypatch.setattr(type(project), "resolve", resolve)
+    assert main(["scan", str(alias), "--rojo-sourcemap", str(alias / path.name),
+                 "--strict", "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out)["coverage"] == {"server.lua": "scanned"}

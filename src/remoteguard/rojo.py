@@ -40,9 +40,12 @@ def _project_relative(name: str) -> PurePosixPath:
     return path
 
 
-def load_sourcemap(root: Path, path: Path) -> tuple[Path, dict[str, str | None]]:
+def load_sourcemap(root: Path, path: Path, *, selected_root: Path) -> tuple[Path, dict[str, str | None]]:
     """Return the checked map entry and Lua file scope from a Rojo sourcemap."""
-    entry = project_entry(root, Path(os.path.abspath(path)))
+    entry = Path(os.path.abspath(path))
+    if entry.is_relative_to(selected_root):
+        entry = root / entry.relative_to(selected_root)
+    entry = project_entry(root, entry)
     try:
         data = json.loads(read_regular(entry, _MAP_LIMIT).decode("utf-8-sig"))
     except (ValueError, RecursionError) as exc:

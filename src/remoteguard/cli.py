@@ -62,6 +62,7 @@ def _check_destinations(args: argparse.Namespace, target: Path, root: Path,
 
 def _scan(args: argparse.Namespace) -> int:
     target = Path(os.path.abspath(args.path))
+    selected_target = target
     sarif_root = None
     if args.sarif_root is not None:
         sarif_root = args.sarif_root.resolve(strict=True)
@@ -84,7 +85,7 @@ def _scan(args: argparse.Namespace) -> int:
     if args.rojo_sourcemap is not None:
         if not target.is_dir():
             raise ValueError("a Rojo sourcemap requires a directory scan")
-        sourcemap, mapped = load_sourcemap(root, args.rojo_sourcemap)
+        sourcemap, mapped = load_sourcemap(root, args.rojo_sourcemap, selected_root=selected_target)
     baseline_output, report_output = _check_destinations(args, target, root, sourcemap)
     config = load_config(root)
     baseline = load_baseline(args.baseline) if args.baseline is not None else set()
