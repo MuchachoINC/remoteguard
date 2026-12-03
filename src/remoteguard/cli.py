@@ -11,8 +11,9 @@ from remoteguard.baseline import fingerprint, load_baseline, write_baseline
 from remoteguard.config import SEVERITIES, load_config
 from remoteguard.fileio import destination_entry, is_link, replace_text
 from remoteguard.report import render_json, render_sarif, render_text, terminal_text
+from remoteguard.rojo import SOURCE_EXTENSIONS, load_sourcemap
 from remoteguard.rules import RULES
-from remoteguard.scan import SOURCE_EXTENSIONS, scan_path
+from remoteguard.scan import scan_path
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -32,12 +33,16 @@ def _parser() -> argparse.ArgumentParser:
     scan.add_argument("--sarif-root", type=Path, metavar="PATH", help="Base directory for SARIF paths.")
     scan.add_argument("--no-color", action="store_true", help="Disable color in text output.")
     scan.add_argument("--strict", action="store_true", help="Fail if any source input could not be fully checked.")
+    scan.add_argument("--rojo-sourcemap", type=Path, metavar="FILE", help="Scan and report coverage from a Rojo sourcemap.")
     commands.add_parser("rules", help="List available rules.")
     return parser
 
 
-def _check_destinations(args: argparse.Namespace, target: Path, root: Path) -> tuple[Path | None, Path | None]:
+def _check_destinations(args: argparse.Namespace, target: Path, root: Path,
+                        sourcemap: Path | None = None) -> tuple[Path | None, Path | None]:
     protected = {root / "remoteguard.toml"}
+    if sourcemap is not None:
+        protected.add(sourcemap)
     if target.is_file():
         protected.add(target)
     def is_source_output(path: Path) -> bool:
@@ -75,10 +80,15 @@ def _scan(args: argparse.Namespace) -> int:
     if sarif_root is not None and not target.is_relative_to(sarif_root):
         raise ValueError("scan target is outside the declared SARIF root")
     root = target if target.is_dir() else target.parent
-    baseline_output, report_output = _check_destinations(args, target, root)
+    sourcemap = mapped = None
+    if args.rojo_sourcemap is not None:
+        if not target.is_dir():
+            raise ValueError("a Rojo sourcemap requires a directory scan")
+        sourcemap, mapped = load_sourcemap(root, args.rojo_sourcemap)
+    baseline_output, report_output = _check_destinations(args, target, root, sourcemap)
     config = load_config(root)
     baseline = load_baseline(args.baseline) if args.baseline is not None else set()
-    result = scan_path(target, config)
+    result = scan_path(target, config, mapped=mapped)
     if baseline:
         findings = [finding for finding in result.findings if fingerprint(finding) not in baseline]
         active = replace(result, findings=findings)

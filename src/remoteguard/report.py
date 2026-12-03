@@ -21,7 +21,7 @@ def terminal_text(value: str) -> str:
 
 
 def render_text(result: ScanResult, color: bool) -> str:
-    if not result.handlers:
+    if not result.handlers and result.coverage is None:
         return "No remote handlers found.\n"
     lines = []
     for finding in result.findings:
@@ -38,11 +38,16 @@ def render_text(result: ScanResult, color: bool) -> str:
         f"{len(result.findings)} findings in {result.handlers} remote handlers "
         f"across {result.files_scanned} scanned files."
     )
+    if result.coverage is not None:
+        lines.append("Rojo coverage")
+        lines.extend(f"  {reason} {terminal_text(path)}" for path, reason in result.coverage.items())
     return "\n".join(lines) + "\n"
 
 
 def render_json(result: ScanResult) -> str:
     data = asdict(result)
+    if result.coverage is None:
+        del data["coverage"]
     for item in data["findings"]:
         item["path"] = item["path"].replace("\\", "/")
     return json.dumps(data, indent=2) + "\n"
@@ -96,4 +101,6 @@ def render_sarif(result: ScanResult, root: Path, *, source_root: Path | None = N
             "results": findings,
         }],
     }
+    if result.coverage is not None:
+        data["runs"][0]["properties"] = {"rojoCoverage": result.coverage}
     return json.dumps(data, indent=2) + "\n"

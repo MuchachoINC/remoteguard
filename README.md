@@ -59,6 +59,17 @@ The exit code is 0 when no reported finding meets the severity threshold, 1 when
 
 Text and JSON reports include source snippets. SARIF includes relative paths, remote expressions, and diagnostics. Review reports before sharing or uploading them.
 
+### Inspect Rojo coverage
+
+From the project directory, generate a relative sourcemap and scan it:
+
+```sh
+rojo sourcemap default.project.json --output sourcemap.json
+remoteguard scan . --rojo-sourcemap sourcemap.json --format json --strict
+```
+
+Rojo mode checks Lua and Luau files mapped as scripts or modules. It reports the status of each mapped Lua file, including client scripts and configured exclusions that it skips. Files absent from the sourcemap are outside this scan. Modules can run on either side, so their inclusion describes scan scope and does not prove server execution. Keep the map and mapped paths inside the chosen project directory and regenerate the map as your Rojo tree changes.
+
 ### Configuration and suppressions
 
 Save `remoteguard.toml` in the scanned directory or next to a single file you scan.

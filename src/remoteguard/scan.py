@@ -10,12 +10,12 @@ from typing import Iterator
 from remoteguard.config import Config, inline_suppressions, is_suppressed
 from remoteguard.fileio import InputTooLarge, is_link, read_regular
 from remoteguard.handlers import AnalysisLimit, analysis_budget, find_handlers, spend
+from remoteguard.rojo import SOURCE_EXTENSIONS, project_entry
 from remoteguard.rules import Finding, analyze, functions_for_file
 from remoteguard.tokenizer import Token, tokenize_with_warnings
 
 
 _SKIP_DIRS = {".git", "node_modules", "packages", "devpackages", "_index"}
-SOURCE_EXTENSIONS = {".lua", ".luau"}
 _SIZE_LIMIT = 5_000_000
 _MAX_FILE_ANALYSIS_WORK = 4_000_000
 
@@ -26,6 +26,7 @@ class ScanResult:
     files_scanned: int
     handlers: int
     warnings: list[str]
+    coverage: dict[str, str] | None = None
 
 
 def _excluded(relative: str, patterns: list[str], *, directory: bool = False) -> bool:
@@ -85,14 +86,62 @@ def _read_source(path: Path, relative: str, warnings: list[str]) -> str | None:
     return None
 
 
-def scan_path(root: Path, config: Config) -> ScanResult:
+def _mapped_sources(root: Path, patterns: list[str], mapped: dict[str, str | None],
+                    coverage: dict[str, str], warnings: list[str]) -> Iterator[tuple[Path, str]]:
+    for name, reason in sorted(mapped.items()):
+        relative = Path(name)
+        if reason is not None:
+            coverage[name] = reason
+            continue
+        if any(part.lower() in _SKIP_DIRS for part in relative.parts[:-1]):
+            coverage[name] = "skipped: generated directory"
+            continue
+        if patterns and (
+            _excluded(name, patterns) or any(
+                _excluded(parent.as_posix(), patterns, directory=True)
+                for parent in relative.parents if parent != Path(".")
+            )
+        ):
+            coverage[name] = "skipped: configured exclusion"
+            continue
+        try:
+            entry = project_entry(root, root / relative)
+        except ValueError as exc:
+            coverage[name] = "skipped: linked or out-of-scope path"
+            warnings.append(f"{name}: {exc}")
+        except OSError:
+            coverage[name] = "skipped: file unavailable"
+            warnings.append(f"{name}: mapped source file is unavailable")
+        else:
+            yield entry, name
+
+
+def scan_path(root: Path, config: Config, *, mapped: dict[str, str | None] | None = None) -> ScanResult:
     result = ScanResult(findings=[], files_scanned=0, handlers=0, warnings=[])
     if is_link(root.lstat()):
         raise ValueError(f"{root}: expected a source path without links")
+    root = root.resolve(strict=True)
     patterns = [pattern.replace("\\", "/").removeprefix("./") for pattern in config.exclude]
-    for path, relative in _sources(root.resolve(strict=True), patterns, result.warnings):
-        source = _read_source(path, relative, result.warnings)
+    coverage: dict[str, str] | None = None
+    if mapped is None:
+        sources = _sources(root, patterns, result.warnings)
+    else:
+        coverage = result.coverage = {}
+        sources = _mapped_sources(root, patterns, mapped, coverage, result.warnings)
+        if not any(reason is None for reason in mapped.values()):
+            result.warnings.append("Rojo sourcemap has no eligible server or shared Lua scripts")
+    for path, relative in sources:
+        try:
+            source = _read_source(path, relative, result.warnings)
+        except (OSError, ValueError):
+            if coverage is None:
+                raise
+            result.warnings.append(f"{relative}: mapped source file could not be read")
+            coverage[relative] = "skipped: file unavailable"
+            continue
         if source is None:
+            if coverage is not None:
+                coverage[relative] = "skipped: source could not be read"
             continue
         tokens, warnings = tokenize_with_warnings(source)
         source_lines = source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
@@ -105,6 +154,8 @@ def scan_path(root: Path, config: Config) -> ScanResult:
         except AnalysisLimit:
             warnings.append("skipped remaining handlers because the file exceeds the analysis budget")
         result.warnings.extend(f"{relative}: {warning}" for warning in warnings)
+        if coverage is not None:
+            coverage[relative] = "partial: source warnings" if warnings else "scanned"
     result.findings.sort(key=lambda item: (item.path, item.line, item.rule, item.remote))
     return result
 

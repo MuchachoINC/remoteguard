@@ -7,3 +7,4 @@
 - Added offline examples, a rule reference, and a GitHub composite action.
 - Added strict mode for incomplete scans, bounded regular-file reads, and atomic report writes.
 - Added wheel hash verification in the composite action and required exact public-main CI checks before publishing.
+- Added optional Rojo sourcemap coverage and hosted clean-wheel smoke tests on Linux and Windows.
