@@ -13,6 +13,16 @@ def test_group_walk_charges_actual_token_work():
     with analysis_budget(len(tokens)):
         assert _skip_group(tokens, 0, "(", ")") == len(tokens) - 1
 
+
+def test_named_lookup_charges_each_scope_visited():
+    from remoteguard.handlers import AnalysisLimit, _Scope, _visible_function, analysis_budget
+
+    scopes = [_Scope("file"), _Scope("if"), _Scope("do")]
+    with analysis_budget(2), pytest.raises(AnalysisLimit):
+        _visible_function("handle", scopes)
+    with analysis_budget(3):
+        assert _visible_function("handle", scopes) is None
+
 from remoteguard.handlers import find_handlers, match_block_end
 from remoteguard.tokenizer import tokenize
 

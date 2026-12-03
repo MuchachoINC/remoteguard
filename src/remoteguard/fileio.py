@@ -35,13 +35,17 @@ def read_regular(path: Path, max_bytes: int) -> bytes:
     return data
 
 
+def destination_entry(path: Path) -> Path:
+    """Resolve the parent without following the final output entry."""
+    return path.parent.resolve(strict=True) / path.name
+
+
 def replace_text(path: Path, text: str) -> None:
     """Replace the directory entry without writing through an existing link."""
-    parent = path.parent.resolve(strict=True)
-    destination = parent / path.name
+    destination = destination_entry(path)
     temporary = None
     try:
-        with NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=parent, delete=False) as handle:
+        with NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=destination.parent, delete=False) as handle:
             temporary = Path(handle.name)
             handle.write(text)
         temporary.replace(destination)

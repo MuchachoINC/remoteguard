@@ -280,6 +280,7 @@ def _observe_scope(
 def _visible_function(name: str, scopes: list[_Scope]) -> int | None:
     root = name.partition(".")[0]
     for scope in reversed(scopes):
+        spend()
         if scope.kind == "for-header":
             continue
         if name in scope.names:

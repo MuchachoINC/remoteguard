@@ -9,7 +9,7 @@ from pathlib import Path
 from remoteguard import __version__
 from remoteguard.baseline import fingerprint, load_baseline, write_baseline
 from remoteguard.config import SEVERITIES, load_config
-from remoteguard.fileio import is_link, replace_text
+from remoteguard.fileio import destination_entry, is_link, replace_text
 from remoteguard.report import render_json, render_sarif, render_text, terminal_text
 from remoteguard.rules import RULES
 from remoteguard.scan import SOURCE_EXTENSIONS, scan_path
@@ -36,26 +36,23 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _check_destinations(args: argparse.Namespace, target: Path, root: Path) -> None:
+def _check_destinations(args: argparse.Namespace, target: Path, root: Path) -> tuple[Path | None, Path | None]:
     protected = {root / "remoteguard.toml"}
     if target.is_file():
         protected.add(target)
     def is_source_output(path: Path) -> bool:
         return target.is_dir() and path.is_relative_to(target) and path.suffix.lower() in SOURCE_EXTENSIONS
 
-    def entry(path: Path) -> Path:
-        absolute = Path(os.path.abspath(path))
-        return absolute.parent.resolve() / absolute.name
-
-    baseline_output = entry(args.write_baseline) if args.write_baseline is not None else None
+    baseline_output = destination_entry(args.write_baseline) if args.write_baseline is not None else None
     if baseline_output is not None and (baseline_output in protected or is_source_output(baseline_output)):
         raise ValueError("baseline output would overwrite a scan input")
-    if args.output is not None:
-        report_output = entry(args.output)
+    report_output = destination_entry(args.output) if args.output is not None else None
+    if report_output is not None:
         if args.baseline is not None:
-            protected.add(entry(args.baseline))
+            protected.add(destination_entry(args.baseline))
         if report_output in protected or report_output == baseline_output or is_source_output(report_output):
             raise ValueError("report output would overwrite a scan input or baseline")
+    return baseline_output, report_output
 
 
 def _scan(args: argparse.Namespace) -> int:
@@ -78,7 +75,7 @@ def _scan(args: argparse.Namespace) -> int:
     if sarif_root is not None and not target.is_relative_to(sarif_root):
         raise ValueError("scan target is outside the declared SARIF root")
     root = target if target.is_dir() else target.parent
-    _check_destinations(args, target, root)
+    baseline_output, report_output = _check_destinations(args, target, root)
     config = load_config(root)
     baseline = load_baseline(args.baseline) if args.baseline is not None else set()
     result = scan_path(target, config)
@@ -101,12 +98,12 @@ def _scan(args: argparse.Namespace) -> int:
 
     for warning in result.warnings:
         print(f"warning: {terminal_text(warning)}", file=sys.stderr)
-    if args.write_baseline is not None and not (args.strict and result.warnings):
-        write_baseline(args.write_baseline, result.findings)
-    if args.output is None:
+    if baseline_output is not None and not (args.strict and result.warnings):
+        write_baseline(baseline_output, result.findings)
+    if report_output is None:
         sys.stdout.write(report)
     else:
-        replace_text(args.output, report)
+        replace_text(report_output, report)
 
     if args.strict and result.warnings:
         return 2
