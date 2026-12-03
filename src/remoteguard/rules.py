@@ -6,7 +6,7 @@ from functools import lru_cache
 from dataclasses import dataclass
 
 from remoteguard.guards import check, inline_bound
-from remoteguard.handlers import Handler, _parse_function, match_block_end
+from remoteguard.handlers import Handler, _parse_function, match_block_end, spend
 from remoteguard.tokenizer import Token, tokenize
 from remoteguard.tokutil import at, callee, enclosing_parens, is_op, last_segment, strip, uses
 
@@ -66,6 +66,7 @@ def _file_functions(text: str) -> dict:
 
 def functions_for_file(tokens: list[Token]) -> dict:
     """Index same-file helpers from the already tokenized source."""
+    spend(len(tokens))
     nc = [t for t in tokens if t.kind != "comment"]
     funcs: dict = {}
     for i, tok in enumerate(nc):
@@ -73,12 +74,14 @@ def functions_for_file(tokens: list[Token]) -> dict:
             continue
         j, name, colon = i + 1, "", False
         while j < len(nc) and (nc[j].kind == "name" or is_op(nc[j], ".", ":")):
+            spend(len(name) + len(nc[j].value))
             colon = colon or nc[j].value == ":"
             name += nc[j].value.replace(":", ".")
             j += 1
         if not name and i >= 2 and is_op(nc[i - 1], "="):
             j = i - 2
             while j >= 0 and (nc[j].kind == "name" or is_op(nc[j], ".")):
+                spend(len(name) + len(nc[j].value))
                 name = nc[j].value + name
                 j -= 1
         if not name:
@@ -89,32 +92,17 @@ def functions_for_file(tokens: list[Token]) -> dict:
             continue
         params, header_end = parsed
         end = match_block_end(nc, i)
+        spend(max(0, end - header_end))
         funcs.setdefault(name, (tuple(params), tuple(nc[header_end + 1 : end]), colon))
     return funcs
 
 
-class AnalysisLimit(RuntimeError):
-    """The work budget is exhausted before a complete finding can be produced."""
-
-
-@dataclass
-class AnalysisBudget:
-    remaining: int
-
-    def charge(self, work: int) -> None:
-        self.remaining -= work
-        if self.remaining < 0:
-            raise AnalysisLimit
-
-
 class _Ctx:
-    def __init__(self, handler: Handler, source_lines: list[str], local_functions: dict | None,
-                 budget: AnalysisBudget | None) -> None:
+    def __init__(self, handler: Handler, source_lines: list[str], local_functions: dict | None) -> None:
         self.h = handler
         self.nc = strip(handler.body)
         self.lines = source_lines
         self.locals = _file_functions("\n".join(source_lines)) if local_functions is None else local_functions
-        self.budget = budget
         self.findings: list[Finding] = []
 
     def add(self, rule: str, line: int, message: str, hint: str, severity: str | None = None) -> None:
@@ -194,8 +182,7 @@ def _helper_validates(ctx: _Ctx, u: int) -> bool:
     idx = _arg_index(ctx.nc, u) + (call_colon and not def_colon) - (def_colon and not call_colon)
     if not 0 <= idx < len(params):
         return False
-    if ctx.budget is not None:
-        ctx.budget.charge(len(body) ** 2)
+    spend(len(body))
     return not _unguarded(list(body), params[idx])
 
 
@@ -247,6 +234,7 @@ def _alias(nc: list[Token], u: int) -> tuple[str, int] | None:
         if nc[j].line != nc[u].line:
             break
         if is_op(nc[j], "=") and nc[j - 1].kind == "name" and is_op(at(nc, j - 2), "local"):
+            spend(len(nc) - j)
             line = [t for t in nc[j + 1:] if t.line == nc[u].line]
             if arith and not any(t.value in ("clamp", "min", "max") for t in line):
                 return nc[j - 1].value, j - 1
@@ -336,11 +324,9 @@ def _rg007(ctx: _Ctx) -> None:
                 "The first parameter is always the calling player; never trust a player passed by the client.")
 
 
-def analyze(handler: Handler, source_lines: list[str], *, local_functions: dict | None = None,
-            budget: AnalysisBudget | None = None) -> list[Finding]:
-    if budget is not None:
-        budget.charge(max(1, len(handler.params) - 1) * len(handler.body) ** 2)
-    ctx = _Ctx(handler, source_lines, local_functions, budget)
+def analyze(handler: Handler, source_lines: list[str], *, local_functions: dict | None = None) -> list[Finding]:
+    spend(max(1, len(handler.params) - 1) * len(handler.body))
+    ctx = _Ctx(handler, source_lines, local_functions)
     client = handler.params[1:]
     for p in client:
         _rg004(ctx, p)

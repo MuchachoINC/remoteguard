@@ -9,9 +9,9 @@ from typing import Iterator
 
 from remoteguard.config import Config, inline_suppressions, is_suppressed
 from remoteguard.fileio import InputTooLarge, is_link, read_regular
-from remoteguard.handlers import find_handlers
-from remoteguard.rules import AnalysisBudget, AnalysisLimit, Finding, analyze, functions_for_file
-from remoteguard.tokenizer import tokenize_with_warnings
+from remoteguard.handlers import AnalysisLimit, analysis_budget, find_handlers, spend
+from remoteguard.rules import Finding, analyze, functions_for_file
+from remoteguard.tokenizer import Token, tokenize_with_warnings
 
 
 _SKIP_DIRS = {".git", "node_modules", "packages", "devpackages", "_index"}
@@ -98,33 +98,35 @@ def scan_path(root: Path, config: Config) -> ScanResult:
         source_lines = source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
         result.files_scanned += 1
         bindings = sum(token.kind == "name" and token.value in {"OnServerEvent", "OnServerInvoke"} for token in tokens)
-        definitions = sum(token.kind == "keyword" and token.value == "function" for token in tokens) if bindings else 0
-        upfront = len(tokens) * (bindings + definitions + 1) if bindings else 0
-        budget = AnalysisBudget(_MAX_FILE_ANALYSIS_WORK - upfront)
-        handlers = find_handlers(tokens, relative, warnings=warnings) if bindings and budget.remaining >= 0 else []
-        if budget.remaining < 0:
-            warnings.append("skipped handlers because the file exceeds the analysis budget")
+        try:
+            with analysis_budget(_MAX_FILE_ANALYSIS_WORK):
+                if bindings:
+                    _analyze_source(result, config, relative, source_lines, tokens, warnings)
+        except AnalysisLimit:
+            warnings.append("skipped remaining handlers because the file exceeds the analysis budget")
         result.warnings.extend(f"{relative}: {warning}" for warning in warnings)
-        if not handlers:
-            continue
-        directives = inline_suppressions(tokens)
-        local_functions = functions_for_file(tokens)
-        seen: set[tuple[str, str, int, str, str]] = set()
-        for handler in handlers:
-            try:
-                findings = analyze(handler, source_lines, local_functions=local_functions, budget=budget)
-            except AnalysisLimit:
-                result.warnings.append(f"{relative}: skipped remaining handlers because the file exceeds the analysis budget")
-                break
-            result.handlers += 1
-            for finding in findings:
-                if finding.rule in config.ignore or is_suppressed(
-                    finding, source_lines, binding_line=handler.line, directives=directives
-                ):
-                    continue
-                key = (finding.rule, finding.path, finding.line, finding.remote, finding.message)
-                if key not in seen:
-                    seen.add(key)
-                    result.findings.append(finding)
     result.findings.sort(key=lambda item: (item.path, item.line, item.rule, item.remote))
     return result
+
+
+def _analyze_source(result: ScanResult, config: Config, relative: str, source_lines: list[str],
+                    tokens: list[Token], warnings: list[str]) -> None:
+    spend(len(tokens))
+    handlers = find_handlers(tokens, relative, warnings=warnings)
+    if not handlers:
+        return
+    directives = inline_suppressions(tokens)
+    local_functions = functions_for_file(tokens)
+    seen: set[tuple[str, str, int, str, str]] = set()
+    for handler in handlers:
+        findings = analyze(handler, source_lines, local_functions=local_functions)
+        result.handlers += 1
+        for finding in findings:
+            if finding.rule in config.ignore or is_suppressed(
+                finding, source_lines, binding_line=handler.line, directives=directives
+            ):
+                continue
+            key = (finding.rule, finding.path, finding.line, finding.remote, finding.message)
+            if key not in seen:
+                seen.add(key)
+                result.findings.append(finding)

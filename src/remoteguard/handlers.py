@@ -1,6 +1,8 @@
 """Find server-side RemoteEvent/RemoteFunction handlers in a token stream."""
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Iterator
 
@@ -13,6 +15,35 @@ _OPENERS = frozenset({"function", "if", "do", "repeat"})
 _EXPR_KEYWORDS = frozenset({"return", "and", "or", "not", "in"})
 _NO_EXPR_OPS = frozenset({")", "]", "}", ";"})
 _PAIRS = {"(": ")", "[": "]", "{": "}"}
+
+
+class AnalysisLimit(RuntimeError):
+    """The work budget is exhausted before analysis can complete."""
+
+
+@dataclass
+class AnalysisBudget:
+    remaining: int
+
+
+_BUDGET: ContextVar[AnalysisBudget | None] = ContextVar("analysis_budget", default=None)
+
+
+@contextmanager
+def analysis_budget(remaining: int):
+    token = _BUDGET.set(AnalysisBudget(remaining))
+    try:
+        yield
+    finally:
+        _BUDGET.reset(token)
+
+
+def spend(work: int = 1) -> None:
+    budget = _BUDGET.get()
+    if budget is not None:
+        budget.remaining -= work
+        if budget.remaining < 0:
+            raise AnalysisLimit
 
 
 @dataclass
@@ -43,6 +74,7 @@ def match_block_end(tokens: list[Token], start_index: int, *, max_depth: int | N
     depth = 0
     prev: Token | None = None
     for i in range(start_index, len(tokens)):
+        spend()
         tok = tokens[i]
         if tok.kind == "comment":
             continue
@@ -63,6 +95,7 @@ def _skip_group(nc: list[Token], p: int, open_: str, close: str) -> int:
     """p points at open_; return the index of its matching close (or last index)."""
     depth = 0
     for i in range(p, len(nc)):
+        spend()
         if nc[i].kind == "op":
             if nc[i].value == open_:
                 depth += 1
@@ -79,6 +112,7 @@ def _match_back(nc: list[Token], p: int) -> int:
     open_ = "(" if close == ")" else "["
     depth = 0
     for i in range(p, -1, -1):
+        spend()
         if nc[i].kind == "op":
             if nc[i].value == close:
                 depth += 1
@@ -147,6 +181,7 @@ def _parse_function(nc: list[Token], f: int) -> tuple[list[str], int] | None:
     expect_param = True
     end = p
     for i in range(p, len(nc)):
+        spend()
         tok = nc[i]
         if tok.kind == "op" and tok.value in ("(", "[", "{", "<"):
             depth += 1
@@ -276,6 +311,7 @@ def find_handlers(
     expression_start = -1
     handlers: list[Handler] = []
     for i, tok in enumerate(nc):
+        spend()
         expression_start = _observe_scope(nc, i, scopes, expression_start)
         if tok.kind != "name" or tok.value not in ("OnServerEvent", "OnServerInvoke"):
             continue

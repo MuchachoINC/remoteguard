@@ -1,5 +1,18 @@
 from __future__ import annotations
 
+import pytest
+
+
+def test_group_walk_charges_actual_token_work():
+    from remoteguard.handlers import AnalysisLimit, _skip_group, analysis_budget
+    from remoteguard.tokenizer import tokenize
+
+    tokens = tokenize("(string, number)")
+    with analysis_budget(len(tokens) - 1), pytest.raises(AnalysisLimit):
+        _skip_group(tokens, 0, "(", ")")
+    with analysis_budget(len(tokens)):
+        assert _skip_group(tokens, 0, "(", ")") == len(tokens) - 1
+
 from remoteguard.handlers import find_handlers, match_block_end
 from remoteguard.tokenizer import tokenize
 

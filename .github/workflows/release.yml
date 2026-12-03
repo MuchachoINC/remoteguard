@@ -30,7 +30,11 @@ jobs:
             exit 1
           fi
           for workflow in ci.yml security.yml codeql.yml; do
-            conclusion="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?branch=main&head_sha=$sha&per_page=1" --jq '.workflow_runs[0].conclusion // ""')"
+            event=push
+            if [[ "$workflow" == codeql.yml ]]; then
+              event=workflow_dispatch
+            fi
+            conclusion="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?branch=main&head_sha=$sha&event=$event&per_page=1" --jq '.workflow_runs[0].conclusion // ""')"
             if [[ "$conclusion" != success ]]; then
               echo "::error::$workflow needs a successful run on this exact main commit."
               exit 1

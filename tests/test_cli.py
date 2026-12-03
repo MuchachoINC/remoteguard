@@ -171,6 +171,23 @@ def test_sarif_scan_rejects_a_source_outside_the_declared_root(tmp_path, capsys)
     assert "outside" in capsys.readouterr().err
 
 
+def test_sarif_scan_does_not_enter_a_linked_directory(tmp_path, capsys):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "Menu.luau").write_text("-- ordinary source\n", encoding="utf-8")
+    alias = workspace / "alias"
+    try:
+        alias.symlink_to(other, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"symbolic links unavailable: {exc}")
+
+    assert main(["scan", str(alias / "Menu.luau"), "--format", "sarif",
+                 "--sarif-root", str(workspace)]) == 2
+    assert "without links" in capsys.readouterr().err
+
+
 def test_report_replaces_the_destination_entry_without_altering_its_linked_file(tmp_path):
     original = tmp_path / "original.txt"
     original.write_text("retain this text", encoding="utf-8")

@@ -1,6 +1,7 @@
 """Small token helpers shared by the guard and rule modules."""
 from __future__ import annotations
 
+from remoteguard.handlers import spend
 from remoteguard.tokenizer import Token
 
 _EXPR_PREV_KW = frozenset({"return", "and", "or", "not", "in"})
@@ -24,6 +25,7 @@ def close_paren(nc: list[Token], k: int) -> int:
     """Index of the `)` matching the `(` at k (or the last index)."""
     depth = 0
     for i in range(k, len(nc)):
+        spend()
         if is_op(nc[i], "("):
             depth += 1
         elif is_op(nc[i], ")"):
@@ -37,6 +39,7 @@ def enclosing_parens(nc: list[Token], u: int):
     """Yield the index of every `(` that encloses token u, innermost first."""
     depth = 0
     for k in range(u - 1, -1, -1):
+        spend()
         if is_op(nc[k], ")"):
             depth += 1
         elif is_op(nc[k], "("):
@@ -51,6 +54,7 @@ def callee(nc: list[Token], k: int) -> str:
     parts: list[str] = []
     j = k - 1
     while j >= 0 and (nc[j].kind == "name" or is_op(nc[j], ".", ":")):
+        spend()
         parts.append(nc[j].value)
         j -= 1
     return "".join(reversed(parts))
@@ -76,12 +80,14 @@ def shadows(nc: list[Token], k: int) -> bool:
     """True when nc[k] re-declares its name (`local x`, `local a, x`, `for _, x in`)."""
     j = k - 1
     while j >= 0 and (nc[j].kind == "name" or is_op(nc[j], ",")):
+        spend()
         j -= 1
     return is_op(at(nc, j), "local", "for") and j < k
 
 
 def uses(nc: list[Token], name: str, start: int = 0) -> list[int]:
     """Indices where `name` is used. Stops at a shadowing declaration."""
+    spend(len(nc) - start)
     out: list[int] = []
     for k in range(start, len(nc)):
         tok = nc[k]

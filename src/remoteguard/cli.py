@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -36,28 +37,29 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _check_destinations(args: argparse.Namespace, target: Path, root: Path) -> None:
-    protected = {(root / "remoteguard.toml").resolve()}
+    protected = {root / "remoteguard.toml"}
     if target.is_file():
         protected.add(target)
     def is_source_output(path: Path) -> bool:
         return target.is_dir() and path.is_relative_to(target) and path.suffix.lower() in SOURCE_EXTENSIONS
 
-    baseline_output = args.write_baseline.resolve() if args.write_baseline is not None else None
+    def entry(path: Path) -> Path:
+        absolute = Path(os.path.abspath(path))
+        return absolute.parent.resolve() / absolute.name
+
+    baseline_output = entry(args.write_baseline) if args.write_baseline is not None else None
     if baseline_output is not None and (baseline_output in protected or is_source_output(baseline_output)):
         raise ValueError("baseline output would overwrite a scan input")
     if args.output is not None:
-        report_output = args.output.resolve()
+        report_output = entry(args.output)
         if args.baseline is not None:
-            protected.add(args.baseline.resolve())
+            protected.add(entry(args.baseline))
         if report_output in protected or report_output == baseline_output or is_source_output(report_output):
             raise ValueError("report output would overwrite a scan input or baseline")
 
 
 def _scan(args: argparse.Namespace) -> int:
-    if is_link(args.path.lstat()):
-        raise ValueError(f"{args.path}: expected a source path without links")
-    target = args.path.resolve(strict=True)
-    root = target if target.is_dir() else target.parent
+    target = Path(os.path.abspath(args.path))
     sarif_root = None
     if args.sarif_root is not None:
         sarif_root = args.sarif_root.resolve(strict=True)
@@ -65,6 +67,17 @@ def _scan(args: argparse.Namespace) -> int:
             raise ValueError("SARIF root must be a directory")
         if not target.is_relative_to(sarif_root):
             raise ValueError("scan target is outside the declared SARIF root")
+        entry = sarif_root
+        for part in target.relative_to(sarif_root).parts:
+            entry /= part
+            if is_link(entry.lstat()):
+                raise ValueError(f"{entry}: expected a source path without links")
+    elif is_link(target.lstat()):
+        raise ValueError(f"{target}: expected a source path without links")
+    target = target.resolve(strict=True)
+    if sarif_root is not None and not target.is_relative_to(sarif_root):
+        raise ValueError("scan target is outside the declared SARIF root")
+    root = target if target.is_dir() else target.parent
     _check_destinations(args, target, root)
     config = load_config(root)
     baseline = load_baseline(args.baseline) if args.baseline is not None else set()

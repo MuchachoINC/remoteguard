@@ -7,7 +7,7 @@ only counts when it comes before the use and is an early-exit `if`, an
 
 from __future__ import annotations
 
-from remoteguard.handlers import match_block_end
+from remoteguard.handlers import match_block_end, spend
 from remoteguard.tokenizer import Token
 from remoteguard.tokutil import at, close_paren, enclosing_parens, callee, is_op, stmt_if, stmt_start, strip
 
@@ -20,6 +20,7 @@ _VALIDATOR_PREFIXES = ("validate", "check", "is")
 
 
 def _has_exit(nc: list[Token], a: int, b: int) -> bool:
+    spend(max(0, b - a))
     depth = 0
     for i in range(a, b):
         tok = nc[i]
@@ -40,6 +41,7 @@ def _has_exit(nc: list[Token], a: int, b: int) -> bool:
 
 
 def _assigns(nc: list[Token], a: int, b: int, p: str) -> bool:
+    spend(max(0, b - a))
     return any(
         nc[i].value == p
         and is_op(at(nc, i + 1), "=")
@@ -53,6 +55,7 @@ def _assigns(nc: list[Token], a: int, b: int, p: str) -> bool:
 
 def _type_forms(cond: list[Token], p: str) -> list[bool]:
     """One flag per type check of p in cond: True when the form rejects the bad case."""
+    spend(len(cond))
     forms: list[bool] = []
     for i, t in enumerate(cond):
         if (
@@ -82,6 +85,7 @@ def _type_forms(cond: list[Token], p: str) -> list[bool]:
             and is_op(at(cond, i + 3), "(")
         ):
             end = close_paren(cond, i + 3)
+            spend(end - i)
             if any(x.value == p and x.kind == "name" for x in cond[i + 4 : end]):
                 after = at(cond, end + 1)
                 nil_cmp = is_op(after, "==") and _is_nil(at(cond, end + 2))
@@ -163,6 +167,7 @@ def _helper_guard(nc: list[Token], p: str, u: int) -> bool:
         ):
             continue
         end = close_paren(nc, k + 1)
+        spend(end - k)
         if end != u and any(
             t.value == p
             and t.kind in ("name", "op")
@@ -190,6 +195,7 @@ def _if_guard(nc: list[Token], p: str, u: int, kind: str) -> bool:
     for i in range(u):
         if not stmt_if(nc, i):
             continue
+        spend(len(nc) - i)
         then = next(
             (
                 j
@@ -222,6 +228,7 @@ def _reassign_guard(nc: list[Token], p: str, u: int, kind: str) -> bool:
     for k in range(u):
         if nc[k].value == p and is_op(at(nc, k + 1), "=") and stmt_start(nc, k):
             line = nc[k].line
+            spend(len(nc) - k)
             rhs = [t for t in nc[k + 2 :] if t.line == line]
             if any(t.value in funcs for t in rhs):
                 return True
@@ -238,6 +245,7 @@ def inline_bound(nc: list[Token], u: int) -> bool:
 
 def check(nc: list[Token], p: str, u: int, kind: str) -> bool:
     """Guard check on a comment-free token list."""
+    spend(4 * u)
     return (
         _helper_guard(nc, p, u)
         or _assert_guard(nc, p, u, kind)
