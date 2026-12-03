@@ -71,3 +71,24 @@ def test_text_escapes_terminal_control_characters():
     rendered = render_text(result, color=False)
     assert "\x1b" not in rendered
     assert "hidden\\x1b[2J" in rendered
+
+
+def test_text_summarizes_rojo_coverage_before_listing_files():
+    from dataclasses import replace
+
+    from remoteguard.report import render_text
+
+    result = replace(_sample(), coverage={
+        "server.luau": "scanned",
+        "shared.luau": "partial: source warnings",
+        "client.luau": "skipped: client script",
+        "missing.luau": "skipped: file unavailable",
+    })
+    section = render_text(result, color=False).splitlines()[-5:]
+    assert section == [
+        "Rojo coverage (1 scanned, 1 partial, 2 skipped)",
+        "  scanned server.luau",
+        "  partial: source warnings shared.luau",
+        "  skipped: client script client.luau",
+        "  skipped: file unavailable missing.luau",
+    ]

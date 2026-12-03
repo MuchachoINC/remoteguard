@@ -62,6 +62,9 @@ def smoke(dist: Path) -> None:
             "Server.luau": "scanned",
         }:
             raise SystemExit("Installed command reported unexpected Rojo coverage")
+        summary = run([*args[:-1], "text"], workspace)
+        if "Rojo coverage (1 scanned, 0 partial, 1 skipped)" not in summary.splitlines():
+            raise SystemExit("Installed command reported unexpected coverage totals")
         (workspace / "Server.luau").unlink()
         report = json.loads(run(args, workspace, expect=2))
         if report["coverage"]["Server.luau"] != "skipped: file unavailable":

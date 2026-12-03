@@ -40,6 +40,8 @@ After a release is available on PyPI, install it with:
 python -m pip install remoteguard
 ```
 
+Run `remoteguard --version` to confirm the install. If your shell cannot find the command, try `python -m remoteguard --version` with the same Python you used to install it. Substitute `python -m remoteguard` for `remoteguard` in the examples when needed.
+
 ## Scan
 
 ```sh
@@ -68,7 +70,7 @@ rojo sourcemap default.project.json --output sourcemap.json
 remoteguard scan . --rojo-sourcemap sourcemap.json --format json --strict
 ```
 
-Rojo mode checks Lua and Luau files mapped as scripts or modules. It reports the status of each mapped Lua file, including client scripts and configured exclusions that it skips. Files absent from the sourcemap are outside this scan. Modules can run on either side, so their inclusion describes scan scope and does not prove server execution. Keep the map and mapped paths inside the chosen project directory and regenerate the map as your Rojo tree changes.
+Rojo mode checks Lua and Luau files mapped as scripts or modules. Text output summarizes the scanned, partial, and skipped totals before listing each mapped Lua file. JSON reports the same per-file statuses for tooling. Files absent from the sourcemap are outside this scan. Modules can run on either side, so their inclusion describes scan scope and does not prove server execution. Keep the map and mapped paths inside the chosen project directory and regenerate the map as your Rojo tree changes.
 
 ### Configuration and suppressions
 

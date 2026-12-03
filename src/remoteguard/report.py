@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from dataclasses import asdict
 from os.path import relpath
 from pathlib import Path
@@ -39,7 +40,11 @@ def render_text(result: ScanResult, color: bool) -> str:
         f"across {result.files_scanned} scanned files."
     )
     if result.coverage is not None:
-        lines.append("Rojo coverage")
+        totals = Counter(status.partition(":")[0] for status in result.coverage.values())
+        lines.append(
+            f"Rojo coverage ({totals['scanned']} scanned, {totals['partial']} partial, "
+            f"{totals['skipped']} skipped)"
+        )
         lines.extend(f"  {reason} {terminal_text(path)}" for path, reason in result.coverage.items())
     return "\n".join(lines) + "\n"
 
