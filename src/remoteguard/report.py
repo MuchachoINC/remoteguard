@@ -49,11 +49,13 @@ def render_json(result: ScanResult) -> str:
 
 
 def _artifact_uri(path: str, root: Path, source_root: Path | None) -> str:
-    normalized = path.replace("\\", "/")
-    file = Path(normalized)
+    file = Path(path)
     if file.is_absolute() or source_root is not None:
         absolute = file if file.is_absolute() else source_root / file
-        normalized = Path(relpath(absolute, root)).as_posix()
+        file = Path(relpath(absolute, root))
+    if file.is_absolute() or ".." in file.parts:
+        raise ValueError("report location is outside the declared SARIF root")
+    normalized = file.as_posix()
     return "".join(
         chr(byte) if byte in _URI_BYTES else f"%{byte:02X}" for byte in normalized.encode("utf-8")
     )

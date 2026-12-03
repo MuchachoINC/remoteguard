@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from remoteguard.fileio import read_regular
 from remoteguard.handlers import find_handlers
 from remoteguard.rules import RULES, Finding
 from remoteguard.tokenizer import Token, tokenize
@@ -16,6 +17,7 @@ except ImportError:  # Python 3.9 and 3.10
 
 SEVERITIES = ("low", "medium", "high", "critical")
 _CONFIG_NAME = "remoteguard.toml"
+_CONFIG_BYTES = 65_536
 _KEYS = frozenset({"ignore", "exclude", "fail_on"})
 
 # Flat TOML assignments with single-line strings and arrays of those strings.
@@ -107,9 +109,10 @@ def load_config(root: Path) -> Config:
     path = root / _CONFIG_NAME
     try:
         try:
-            text = path.read_text(encoding="utf-8")
+            data = read_regular(path, _CONFIG_BYTES)
         except FileNotFoundError:
             return Config()
+        text = data.decode("utf-8")
         values = tomllib.loads(text) if tomllib is not None else _parse_subset(text)
         unknown = values.keys() - _KEYS
         if unknown:
@@ -123,7 +126,7 @@ def load_config(root: Path) -> Config:
         if fail_on not in SEVERITIES:
             raise ValueError("fail_on must be low, medium, high, or critical")
         return Config(ignore, exclude, fail_on)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise ValueError(f"{path}: {exc}") from exc
 
 

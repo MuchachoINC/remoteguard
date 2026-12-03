@@ -9,7 +9,7 @@ def _sample():
     from remoteguard.scan import ScanResult
 
     return ScanResult(
-        findings=[Finding("RG001", "low", r"src\My # menu.luau", 3, "Menu",
+        findings=[Finding("RG001", "low", "src/My # menu.luau", 3, "Menu",
                           "Check this selection.", "Validate its type.", "local value = selection")],
         files_scanned=2,
         handlers=1,

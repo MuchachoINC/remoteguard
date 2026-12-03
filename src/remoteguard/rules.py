@@ -61,9 +61,12 @@ _Funcs = dict
 
 @lru_cache(maxsize=16)
 def _file_functions(text: str) -> dict:
-    """Functions defined anywhere in a file, computed once per file content."""
-    toks = tokenize(text)
-    nc = [t for t in toks if t.kind != "comment"]
+    return functions_for_file(tokenize(text))
+
+
+def functions_for_file(tokens: list[Token]) -> dict:
+    """Index same-file helpers from the already tokenized source."""
+    nc = [t for t in tokens if t.kind != "comment"]
     funcs: dict = {}
     for i, tok in enumerate(nc):
         if not (tok.kind == "keyword" and tok.value == "function"):
@@ -90,12 +93,28 @@ def _file_functions(text: str) -> dict:
     return funcs
 
 
+class AnalysisLimit(RuntimeError):
+    """The work budget is exhausted before a complete finding can be produced."""
+
+
+@dataclass
+class AnalysisBudget:
+    remaining: int
+
+    def charge(self, work: int) -> None:
+        self.remaining -= work
+        if self.remaining < 0:
+            raise AnalysisLimit
+
+
 class _Ctx:
-    def __init__(self, handler: Handler, source_lines: list[str]) -> None:
+    def __init__(self, handler: Handler, source_lines: list[str], local_functions: dict | None,
+                 budget: AnalysisBudget | None) -> None:
         self.h = handler
         self.nc = strip(handler.body)
         self.lines = source_lines
-        self.locals = _file_functions("\n".join(source_lines))
+        self.locals = _file_functions("\n".join(source_lines)) if local_functions is None else local_functions
+        self.budget = budget
         self.findings: list[Finding] = []
 
     def add(self, rule: str, line: int, message: str, hint: str, severity: str | None = None) -> None:
@@ -175,6 +194,8 @@ def _helper_validates(ctx: _Ctx, u: int) -> bool:
     idx = _arg_index(ctx.nc, u) + (call_colon and not def_colon) - (def_colon and not call_colon)
     if not 0 <= idx < len(params):
         return False
+    if ctx.budget is not None:
+        ctx.budget.charge(len(body) ** 2)
     return not _unguarded(list(body), params[idx])
 
 
@@ -283,7 +304,7 @@ def _rg004(ctx: _Ctx, p: str) -> None:
     for u in uses(ctx.nc, p):
         sink = _exec_sink(ctx.nc, u)
         if sink:
-            ctx.add("RG004", ctx.nc[u].line, f"Client-supplied '{p}' flows into {sink}, which lets the client run code or pick any object.",
+            ctx.add("RG004", ctx.nc[u].line, f"Client-supplied '{p}' selects a code or lookup target in {sink}. Review the allowed values and impact.",
                     f"Map {p} through a server-side whitelist table instead of using it directly.")
             return
 
@@ -315,8 +336,11 @@ def _rg007(ctx: _Ctx) -> None:
                 "The first parameter is always the calling player; never trust a player passed by the client.")
 
 
-def analyze(handler: Handler, source_lines: list[str]) -> list[Finding]:
-    ctx = _Ctx(handler, source_lines)
+def analyze(handler: Handler, source_lines: list[str], *, local_functions: dict | None = None,
+            budget: AnalysisBudget | None = None) -> list[Finding]:
+    if budget is not None:
+        budget.charge(max(1, len(handler.params) - 1) * len(handler.body) ** 2)
+    ctx = _Ctx(handler, source_lines, local_functions, budget)
     client = handler.params[1:]
     for p in client:
         _rg004(ctx, p)
@@ -327,7 +351,7 @@ def analyze(handler: Handler, source_lines: list[str]) -> list[Finding]:
             _rg001(ctx, p)
         _rg002(ctx, p)
     if handler.kind == "event" and client and not _rate_limited(ctx.nc):
-        ctx.add("RG005", handler.line, "Handler has no rate limit or cooldown, so a client can fire it as fast as it likes.",
+        ctx.add("RG005", handler.line, "No rate-limit pattern recognized. Check whether the server limits calls.",
                 "Keep a table of last-fired times keyed by player and return early when it is too soon.")
     for i, tok in enumerate(ctx.nc):
         if tok.value == "InvokeClient" and is_op(at(ctx.nc, i - 1), ":") and is_op(at(ctx.nc, i + 1), "("):

@@ -5,3 +5,5 @@
 - Added a local scanner for server-side Luau remote handlers with rules RG001 through RG007.
 - Added text, JSON, and SARIF reports, configurable severity thresholds, inline suppressions, and baselines.
 - Added offline examples, a rule reference, and a GitHub composite action.
+- Added strict mode for incomplete scans, bounded regular-file reads, and atomic report writes.
+- Added wheel hash verification in the composite action and required exact public-main CI checks before publishing.

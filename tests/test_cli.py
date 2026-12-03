@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from time import perf_counter
 
 import pytest
@@ -158,6 +159,48 @@ def test_sarif_root_rebases_results_to_the_checkout(tmp_path, capsys):
     result = json.loads(capsys.readouterr().out)["runs"][0]["results"][0]
     location = result["locations"][0]["physicalLocation"]["artifactLocation"]
     assert location["uri"] == "project/Menu.luau"
+
+
+def test_sarif_scan_rejects_a_source_outside_the_declared_root(tmp_path, capsys):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    source = tmp_path / "Outside.luau"
+    source.write_text("-- ordinary source\n", encoding="utf-8")
+
+    assert main(["scan", str(source), "--format", "sarif", "--sarif-root", str(workspace)]) == 2
+    assert "outside" in capsys.readouterr().err
+
+
+def test_report_replaces_the_destination_entry_without_altering_its_linked_file(tmp_path):
+    original = tmp_path / "original.txt"
+    original.write_text("retain this text", encoding="utf-8")
+    report = tmp_path / "report.txt"
+    try:
+        os.link(original, report)
+    except OSError as exc:
+        pytest.skip(f"hard links unavailable: {exc}")
+    source = tmp_path / "Menu.luau"
+    source.write_text("-- ordinary source\n", encoding="utf-8")
+
+    assert main(["scan", str(source), "--output", str(report)]) == 0
+    assert original.read_text(encoding="utf-8") == "retain this text"
+    assert report.read_text(encoding="utf-8") == "No remote handlers found.\n"
+
+
+def test_strict_scan_exits_two_when_a_file_was_skipped(tmp_path, capsys):
+    (tmp_path / "Bad.luau").write_bytes(b"\xff")
+
+    assert main(["scan", str(tmp_path), "--strict"]) == 2
+    assert "UTF-8" in capsys.readouterr().err
+
+
+def test_file_work_budget_reports_incomplete_analysis(tmp_path, capsys, monkeypatch):
+    import remoteguard.scan as scanner
+
+    monkeypatch.setattr(scanner, "_MAX_FILE_ANALYSIS_WORK", 5, raising=False)
+    (tmp_path / "Ordinary.luau").write_text(HANDLER, encoding="utf-8")
+    assert main(["scan", str(tmp_path), "--strict", "--format", "json"]) == 2
+    assert "analysis budget" in capsys.readouterr().err
 
 
 def test_named_handler_uses_the_definition_in_its_branch(tmp_path, capsys):

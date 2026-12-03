@@ -43,3 +43,13 @@ def test_invalid_baseline_fails_with_path(tmp_path, body):
     path.write_text(body, encoding="utf-8")
     with pytest.raises(ValueError, match="invalid.json"):
         load_baseline(path)
+
+
+def test_baseline_rejects_oversized_input(tmp_path):
+    from remoteguard.baseline import load_baseline
+
+    path = tmp_path / "baseline.json"
+    with path.open("wb") as handle:
+        handle.write(b'{"version":1,"fingerprints":[]}' + b" " * 5_000_000)
+    with pytest.raises(ValueError, match="size exceeds"):
+        load_baseline(path)

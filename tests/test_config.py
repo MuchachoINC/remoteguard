@@ -11,6 +11,28 @@ def test_missing_config_uses_defaults(tmp_path):
     assert load_config(tmp_path) == Config(ignore=set(), exclude=[], fail_on="high")
 
 
+def test_config_rejects_oversized_input(tmp_path):
+    from remoteguard.config import load_config
+
+    (tmp_path / "remoteguard.toml").write_text("#" * 65_537, encoding="utf-8")
+    with pytest.raises(ValueError, match="size"):
+        load_config(tmp_path)
+
+
+def test_config_does_not_follow_a_link(tmp_path):
+    from remoteguard.config import load_config
+
+    config = tmp_path / "remoteguard.toml"
+    other = tmp_path / "other.toml"
+    other.write_text('fail_on = "low"\n', encoding="utf-8")
+    try:
+        config.symlink_to(other)
+    except OSError as exc:
+        pytest.skip(f"symbolic links unavailable: {exc}")
+    with pytest.raises(ValueError, match="regular file"):
+        load_config(tmp_path)
+
+
 def test_supported_config_matches_tomllib(tmp_path):
     from remoteguard.config import Config, _parse_subset, load_config
 

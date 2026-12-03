@@ -4,13 +4,14 @@ import json
 import re
 from hashlib import sha256
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from typing import Iterable
 
+from remoteguard.fileio import read_regular, replace_text
 from remoteguard.rules import Finding
 
 
 _HEX_DIGEST = re.compile(r"[0-9a-f]{64}")
+_BASELINE_BYTES = 5_000_000
 
 
 def fingerprint(finding: Finding) -> str:
@@ -22,7 +23,7 @@ def fingerprint(finding: Finding) -> str:
 
 def load_baseline(path: Path) -> set[str]:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(read_regular(path, _BASELINE_BYTES).decode("utf-8"))
         if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1:
             raise ValueError("expected a version 1 baseline")
         values = data.get("fingerprints")
@@ -37,13 +38,7 @@ def load_baseline(path: Path) -> set[str]:
 
 def write_baseline(path: Path, findings: Iterable[Finding]) -> None:
     data = {"version": 1, "fingerprints": sorted({fingerprint(finding) for finding in findings})}
-    temporary = None
-    try:
-        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
-            temporary = Path(handle.name)
-            json.dump(data, handle, indent=2)
-            handle.write("\n")
-        temporary.replace(path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    text = json.dumps(data, indent=2) + "\n"
+    if len(text) > _BASELINE_BYTES:
+        raise ValueError(f"{path}: baseline size exceeds {_BASELINE_BYTES:,} bytes")
+    replace_text(path, text)

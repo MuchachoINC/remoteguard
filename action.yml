@@ -4,6 +4,9 @@ inputs:
   version:
     description: Exact published RemoteGuard package version.
     required: true
+  wheel-sha256:
+    description: SHA-256 of the exact wheel published in the approved release.
+    required: true
   path:
     description: Luau source file or folder to scan.
     default: "."
@@ -27,12 +30,21 @@ runs:
       shell: bash
       env:
         REMOTEGUARD_VERSION: ${{ inputs.version }}
+        REMOTEGUARD_WHEEL_SHA256: ${{ inputs.wheel-sha256 }}
       run: |
         if [[ ! "$REMOTEGUARD_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+)?$ ]]; then
           echo "::error::Supply an exact RemoteGuard version, such as 0.1.0."
           exit 2
         fi
-        python -I -m pip install --disable-pip-version-check --no-deps -- "remoteguard==$REMOTEGUARD_VERSION"
+        if [[ ! "$REMOTEGUARD_WHEEL_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+          echo "::error::Supply the exact SHA-256 of the release wheel."
+          exit 2
+        fi
+        requirements="$(mktemp "$RUNNER_TEMP/remoteguard-requirements.XXXXXX")"
+        trap 'rm -f "$requirements"' EXIT
+        printf 'remoteguard==%s --hash=sha256:%s\n' "$REMOTEGUARD_VERSION" "$REMOTEGUARD_WHEEL_SHA256" > "$requirements"
+        python -I -m pip --isolated install --disable-pip-version-check \
+          --index-url https://pypi.org/simple --only-binary=:all: --require-hashes --no-deps --force-reinstall -r "$requirements"
     - name: Scan Luau source
       id: scan
       shell: bash
@@ -43,7 +55,7 @@ runs:
         report_dir="$(mktemp -d "$RUNNER_TEMP/remoteguard.XXXXXX")"
         report="$report_dir/findings.sarif"
         status=0
-        python -I -m remoteguard scan --format sarif \
+        python -I -m remoteguard scan --format sarif --strict \
           --fail-on "$SCAN_THRESHOLD" --sarif-root "$GITHUB_WORKSPACE" --output "$report" \
           -- "$SCAN_PATH" || status=$?
         if [[ "$status" -gt 1 ]]; then

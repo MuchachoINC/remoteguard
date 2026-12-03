@@ -8,6 +8,7 @@ from pathlib import Path
 from remoteguard import __version__
 from remoteguard.baseline import fingerprint, load_baseline, write_baseline
 from remoteguard.config import SEVERITIES, load_config
+from remoteguard.fileio import is_link, replace_text
 from remoteguard.report import render_json, render_sarif, render_text, terminal_text
 from remoteguard.rules import RULES
 from remoteguard.scan import SOURCE_EXTENSIONS, scan_path
@@ -29,6 +30,7 @@ def _parser() -> argparse.ArgumentParser:
     scan.add_argument("--write-baseline", type=Path, metavar="FILE", help="Record all current findings.")
     scan.add_argument("--sarif-root", type=Path, metavar="PATH", help="Base directory for SARIF paths.")
     scan.add_argument("--no-color", action="store_true", help="Disable color in text output.")
+    scan.add_argument("--strict", action="store_true", help="Fail if any source input could not be fully checked.")
     commands.add_parser("rules", help="List available rules.")
     return parser
 
@@ -52,8 +54,17 @@ def _check_destinations(args: argparse.Namespace, target: Path, root: Path) -> N
 
 
 def _scan(args: argparse.Namespace) -> int:
+    if is_link(args.path.lstat()):
+        raise ValueError(f"{args.path}: expected a source path without links")
     target = args.path.resolve(strict=True)
     root = target if target.is_dir() else target.parent
+    sarif_root = None
+    if args.sarif_root is not None:
+        sarif_root = args.sarif_root.resolve(strict=True)
+        if not sarif_root.is_dir():
+            raise ValueError("SARIF root must be a directory")
+        if not target.is_relative_to(sarif_root):
+            raise ValueError("scan target is outside the declared SARIF root")
     _check_destinations(args, target, root)
     config = load_config(root)
     baseline = load_baseline(args.baseline) if args.baseline is not None else set()
@@ -67,12 +78,9 @@ def _scan(args: argparse.Namespace) -> int:
     if args.format == "json":
         report = render_json(active)
     elif args.format == "sarif":
-        if args.sarif_root is None:
+        if sarif_root is None:
             report = render_sarif(active, root)
         else:
-            sarif_root = args.sarif_root.resolve(strict=True)
-            if not sarif_root.is_dir():
-                raise ValueError("SARIF root must be a directory")
             report = render_sarif(active, sarif_root, source_root=root)
     else:
         color = args.output is None and not args.no_color and sys.stdout.isatty()
@@ -80,12 +88,15 @@ def _scan(args: argparse.Namespace) -> int:
 
     for warning in result.warnings:
         print(f"warning: {terminal_text(warning)}", file=sys.stderr)
-    if args.write_baseline is not None:
+    if args.write_baseline is not None and not (args.strict and result.warnings):
         write_baseline(args.write_baseline, result.findings)
     if args.output is None:
         sys.stdout.write(report)
     else:
-        args.output.write_text(report, encoding="utf-8")
+        replace_text(args.output, report)
+
+    if args.strict and result.warnings:
+        return 2
 
     threshold = SEVERITIES.index(args.fail_on or config.fail_on)
     return int(any(SEVERITIES.index(finding.severity) >= threshold for finding in active.findings))

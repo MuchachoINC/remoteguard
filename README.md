@@ -1,12 +1,8 @@
 # RemoteGuard
 
-RemoteGuard scans Roblox Luau source for server-side RemoteEvent and RemoteFunction handlers that trust client input.
+RemoteGuard is an offline linter for Roblox creators reviewing their own Luau server code. It flags common RemoteEvent and RemoteFunction patterns for review and emits text, JSON, or SARIF.
 
-Exploiters can fire any RemoteEvent with any arguments. RemoteGuard finds the handlers that believe them: unchecked types, unbounded numbers, client-picked Instances, client-chosen lookup keys and missing cooldowns. It runs offline with no dependencies and fits into CI.
-
-![RemoteGuard scanning the example game and reporting 7 findings](docs/demo.png)
-
-Tested on 8 open-source Roblox projects with no crashes and no false high-severity alarms.
+RemoteGuard uses token patterns. Review each finding in context. It can flag safe code and miss unsafe code, including inside a recognized handler.
 
 ## Before and after
 
@@ -48,6 +44,7 @@ python -m pip install remoteguard
 
 ```sh
 remoteguard scan ./src
+remoteguard scan ./src --strict
 remoteguard scan ./src/server/Shop.server.luau
 remoteguard scan . --format json --output findings.json
 remoteguard scan ./src --format sarif --sarif-root . --output findings.sarif
@@ -56,13 +53,16 @@ remoteguard rules
 
 The scanner reads local UTF-8 Lua and Luau source. It skips linked entries inside scanned folders and generated directories named `.git`, `node_modules`, `Packages`, `DevPackages`, or `_Index`. It warns on stderr for decoding errors, files at or above 5,000,000 bytes, and tokenizer warnings. Reports go to stdout unless you pass `--output`. Text uses color on a terminal and accepts `--no-color`.
 
-The scanner warns and skips a handler when its body exceeds 500 nested blocks. It continues scanning other handlers in the same file.
+The scanner warns when an input cannot be fully checked, including when a nesting limit or the per-file analysis budget is reached. Use `--strict` to make those warnings fail CI. The analysis budget weighs file size, handler size, and repeated parser work. Split oversized scripts and scan the resulting files.
 
-The exit code is 0 when no reported finding meets the severity threshold, 1 when at least one does, and 2 on a usage or I/O error. The default threshold is `high`. Use `--fail-on low|medium|high|critical` to override it.
+The exit code is 0 when no reported finding meets the severity threshold, 1 when at least one does, and 2 on a usage or I/O error or an incomplete strict scan. The default threshold is `high`. Use `--fail-on low|medium|high|critical` to override it.
+
+Text and JSON reports include source snippets. SARIF includes relative paths, remote expressions, and diagnostics. Review reports before sharing or uploading them.
 
 ### Configuration and suppressions
 
 Save `remoteguard.toml` in the scanned directory or next to a single file you scan.
+Config and baseline inputs must be regular files. Their limits are 64 KiB and 5,000,000 bytes respectively.
 
 ```toml
 ignore = ["RG005"]
@@ -90,9 +90,12 @@ The first command records findings after config and inline suppressions. It stil
 
 ## GitHub Actions
 
-After an audited release is available, set `uses` to its full commit SHA and `version` to its published package version. This job scans the source after checkout.
+After an audited public release is available, use its full commit SHA, the published package version, and the SHA-256 shown for the PyPI wheel. The action scans within the checkout and uses strict mode.
 
 ```yaml
+name: RemoteGuard
+on: [push, pull_request]
+
 permissions:
   contents: read
 
@@ -106,11 +109,14 @@ jobs:
       - uses: MuchachoINC/remoteguard@RELEASE_COMMIT_SHA
         with:
           version: "0.1.0"
+          wheel-sha256: RELEASE_WHEEL_SHA256
           path: "./src"
           fail-on: "high"
 ```
 
 To upload SARIF to GitHub code scanning, set `upload-sarif: "true"` and grant the job `security-events: write` where code scanning is enabled. The action also exposes the local report path as `sarif-file`.
+
+Config, baselines and inline suppressions can hide findings. Review changes to those inputs in pull requests. The action provides lint feedback alongside code review.
 
 ## Rules
 
