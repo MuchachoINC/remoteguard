@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import ntpath
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -10,6 +11,12 @@ from remoteguard.fileio import is_link, read_regular
 SOURCE_EXTENSIONS = frozenset({".lua", ".luau"})
 _MAP_LIMIT = 5_000_000
 
+
+
+def _is_reserved(part: str) -> bool:
+    """Windows device names such as CON or NUL. ntpath.isreserved replaces the deprecated PurePath API."""
+    check = getattr(ntpath, "isreserved", None)
+    return check(part) if check else PureWindowsPath(part).is_reserved()
 
 def project_entry(root: Path, path: Path) -> Path:
     """Check each path component before entering it, relative to a project root."""
@@ -34,7 +41,7 @@ def _project_relative(name: str) -> PurePosixPath:
         raise ValueError("Rojo sourcemap path is too deep")
     if (path.is_absolute() or not path.parts or any(
         part == ".." or ":" in part or part.rstrip(" .") != part
-        or "\x00" in part or PureWindowsPath(part).is_reserved() for part in path.parts
+        or "\x00" in part or _is_reserved(part) for part in path.parts
     )):
         raise ValueError("Rojo sourcemap file paths must be project-relative paths without traversal")
     return path
