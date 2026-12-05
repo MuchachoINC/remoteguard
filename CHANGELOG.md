@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-05)
 
 - Added a local scanner for server-side Luau remote handlers with rules RG001 through RG007.
 - Added text, JSON, and SARIF reports, configurable severity thresholds, inline suppressions, and baselines.

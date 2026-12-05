@@ -2,6 +2,8 @@
 
 RemoteGuard is an offline linter for Roblox creators reviewing their own Luau server code. It flags common RemoteEvent and RemoteFunction patterns for review and emits text, JSON, or SARIF.
 
+![RemoteGuard scanning an example Roblox game and reporting 7 findings](https://raw.githubusercontent.com/MuchachoINC/remoteguard/main/docs/scan.gif)
+
 RemoteGuard uses token patterns. Review each finding in context. It can flag safe code and miss unsafe code, including inside a recognized handler.
 
 ## Before and after
