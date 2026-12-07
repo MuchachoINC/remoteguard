@@ -7,11 +7,6 @@ on:
 permissions:
   contents: read
 
-# Never run two releases at once, and never cancel one partway through.
-concurrency:
-  group: release
-  cancel-in-progress: false
-
 jobs:
   build:
     if: ${{ !github.event.repository.private }}

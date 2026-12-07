@@ -12,7 +12,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Pull requests share a group so a new push cancels the old run. Every
+  # other run gets its own group, so main runs are never dropped: the
+  # release gate needs a successful run on the exact main commit.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
