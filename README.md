@@ -4,6 +4,25 @@ RemoteGuard is an offline linter for Roblox creators reviewing their own Luau se
 
 ![RemoteGuard scanning an example Roblox game and reporting 7 findings](https://raw.githubusercontent.com/MuchachoINC/remoteguard/main/docs/scan.gif)
 
+## Quick start
+
+Needs Python 3.10 or newer. No other dependencies, no network access, nothing to configure.
+
+```sh
+python -m pip install git+https://github.com/MuchachoINC/remoteguard
+remoteguard scan ./src
+```
+
+Each finding names the file, line, rule and remote, then shows the code and a suggested fix:
+
+```text
+src/server/Shop.server.luau:6: RG001 [high] Client-supplied 'amount' is used before any type check; a type annotation is not a runtime check. (Remotes.Shop)
+  preview.Value = amount
+  Add `if typeof(amount) ~= "expected" then return end` before using it.
+```
+
+To try it without your own game, clone this repo and run `remoteguard scan examples/vulnerable-game`.
+
 RemoteGuard uses token patterns. Review each finding in context. It can flag safe code and miss unsafe code, including inside a recognized handler.
 
 ## Before and after
@@ -147,7 +166,7 @@ Config, baselines and inline suppressions can hide findings. Review changes to t
 
 ## What it doesn't catch
 
-RemoteGuard follows token patterns within a file. It can miss indirect bindings, validation in other modules, and application-specific permissions or state invariants. Review each finding against the surrounding code and test the server's validation independently.
+RemoteGuard follows token patterns within a file. It only sees direct `OnServerEvent` and `OnServerInvoke` bindings, so handlers registered through a networking library such as Knit or Blink are not checked. It can miss other indirect bindings, validation in other modules, and application-specific permissions or state invariants. Review each finding against the surrounding code and test the server's validation independently.
 
 ## License
 
