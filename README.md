@@ -6,7 +6,7 @@ RemoteGuard is an offline linter for Roblox creators reviewing their own Luau se
 
 ## Quick start
 
-Needs Python 3.10 or newer. No other dependencies, no network access, nothing to configure.
+Needs Python 3.10 or newer, plus Git for this install command. Installing downloads from GitHub; scanning itself runs offline with no other dependencies and nothing to configure.
 
 ```sh
 python -m pip install git+https://github.com/MuchachoINC/remoteguard
