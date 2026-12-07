@@ -1,15 +1,17 @@
 # RemoteGuard
 
+[![PyPI](https://img.shields.io/pypi/v/remoteguard)](https://pypi.org/project/remoteguard/) [![CI](https://github.com/MuchachoINC/remoteguard/actions/workflows/ci.yml/badge.svg)](https://github.com/MuchachoINC/remoteguard/actions/workflows/ci.yml)
+
 RemoteGuard is an offline linter for Roblox creators reviewing their own Luau server code. It flags common RemoteEvent and RemoteFunction patterns for review and emits text, JSON, or SARIF.
 
 ![RemoteGuard scanning an example Roblox game and reporting 7 findings](https://raw.githubusercontent.com/MuchachoINC/remoteguard/main/docs/scan.gif)
 
 ## Quick start
 
-Needs Python 3.10 or newer, plus Git for this install command. Installing downloads from GitHub; scanning itself runs offline with no other dependencies and nothing to configure.
+Needs Python 3.10 or newer. Installing downloads the package from PyPI; scanning itself runs offline with no other dependencies and nothing to configure.
 
 ```sh
-python -m pip install git+https://github.com/MuchachoINC/remoteguard
+python -m pip install remoteguard
 remoteguard scan ./src
 ```
 
@@ -49,17 +51,13 @@ See the [offline fixtures](examples/vulnerable-game) and their [expected report]
 
 ## Install
 
-Use Python 3.10 or newer. In a checkout, install locally with:
-
-```sh
-python -m pip install .
-```
-
-After a release is available on PyPI, install it with:
+Use Python 3.10 or newer. Install the published release from [PyPI](https://pypi.org/project/remoteguard/):
 
 ```sh
 python -m pip install remoteguard
 ```
+
+To work on RemoteGuard itself, install from a checkout with `python -m pip install .`.
 
 Run `remoteguard --version` to confirm the install. If your shell cannot find the command, try `python -m remoteguard --version` with the same Python you used to install it. Substitute `python -m remoteguard` for `remoteguard` in the examples when needed.
 
@@ -124,7 +122,7 @@ The first command records findings after config and inline suppressions. It stil
 
 ## GitHub Actions
 
-After an audited public release is available, use its full commit SHA, the published package version, and the SHA-256 shown for the PyPI wheel. The action scans within the checkout and uses strict mode.
+Pin the action to a release commit and give the exact package version and the SHA-256 of its PyPI wheel. The values below are for v0.1.0. The action scans within the checkout and uses strict mode.
 
 ```yaml
 name: RemoteGuard
@@ -140,10 +138,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: MuchachoINC/remoteguard@RELEASE_COMMIT_SHA
+      - uses: MuchachoINC/remoteguard@201f7255cbdb0e0b5378aa999c8eeec75650b972 # v0.1.0
         with:
           version: "0.1.0"
-          wheel-sha256: RELEASE_WHEEL_SHA256
+          wheel-sha256: 1c893e623d696a7576bfff0542b21c6cd9da7736d849128bf7efdd070daff8dd
           path: "./src"
           fail-on: "high"
 ```
