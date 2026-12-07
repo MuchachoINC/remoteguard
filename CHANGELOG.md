@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Hardened the GitHub workflows: a seven-day Dependabot cooldown, per-job write permissions for CodeQL, cancelling superseded pull request runs, and a zizmor workflow audit in the security checks.
+- Documented how to check a release's PyPI provenance in SECURITY.md.
+
 ## 0.1.0 (2026-12-05)
 
 - Added a local scanner for server-side Luau remote handlers with rules RG001 through RG007.

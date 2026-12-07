@@ -14,6 +14,18 @@ Advisory. Please do not open a public issue for a security problem.
 
 I will respond within 7 days.
 
+## Verifying a release
+
+Releases are built by GitHub Actions from a tag on the reviewed `main` branch
+and uploaded to PyPI with trusted publishing, so no PyPI password or API token
+exists for this project. Each file on PyPI carries a signed attestation that
+links it to the exact workflow run that built it. You can see it on the PyPI
+file page under "Provenance", and the SHA-256 of every file is listed in the
+release workflow's run summary.
+
+The GitHub action installs only the exact wheel hash you give it, so pin both
+the action commit and the `wheel-sha256` input.
+
 ## Scope
 
 In scope:
