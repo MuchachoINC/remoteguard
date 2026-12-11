@@ -61,8 +61,24 @@ def test_type_annotation_is_not_validation():
         "  player.Character.Humanoid:TakeDamage(amount)\n"
         "end)\n"
     )
-    found = {f.rule for f in run(src)}
-    assert found == {"RG001", "RG002"}
+    findings = run(src)
+    assert {f.rule for f in findings} == {"RG001", "RG002"}
+    rg002 = next(f for f in findings if f.rule == "RG002")
+    assert rg002.message.startswith("Client value 'amount'")
+
+
+def test_rg002_says_client_number_when_typeof_checked():
+    src = (
+        "local lastUsed = {}\n"
+        "R.OnServerEvent:Connect(function(player, amount)\n"
+        "  if lastUsed[player] then return end\n"
+        "  if typeof(amount) ~= \"number\" then return end\n"
+        "  player.Character.Humanoid:TakeDamage(amount)\n"
+        "end)\n"
+    )
+    (f,) = run(src)
+    assert f.rule == "RG002"
+    assert f.message.startswith("Client number 'amount'")
 
 
 def test_finding_fields_and_line():
