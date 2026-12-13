@@ -198,7 +198,7 @@ def _rg001(ctx: _Ctx, p: str) -> None:
                 f"Check typeof({p}) before passing it on, or confirm the callee validates it.", "low")
     else:
         ctx.add("RG001", line, f"Client-supplied '{p}' is used before any type check; a type annotation is not a runtime check.",
-                f"Add `if typeof({p}) ~= \"expected\" then return end` before using it.")
+                f"Add `if typeof({p}) ~= \"{ctx.h.types.get(p, 'expected')}\" then return end` before using it.")
 
 
 # --- RG002 ---------------------------------------------------------------------------

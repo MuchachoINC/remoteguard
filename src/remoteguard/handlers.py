@@ -54,6 +54,7 @@ class Handler:
     body: list[Token]
     line: int
     path: str
+    types: dict[str, str] = field(default_factory=dict)
 
 
 def _is(tok: Token, value: str) -> bool:
@@ -165,6 +166,38 @@ def _skip_type(nc: list[Token], p: int) -> int:
             continue
         return p
     return p
+
+
+# Annotations whose name is exactly what typeof() returns for a value of that type.
+_TYPEOF_NAMES = frozenset({
+    "boolean", "number", "string", "buffer", "vector",
+    "BrickColor", "CFrame", "Color3", "ColorSequence", "EnumItem", "Instance", "NumberRange",
+    "NumberSequence", "Ray", "Rect", "Region3", "TweenInfo", "UDim", "UDim2", "Vector2", "Vector3",
+})
+
+
+def _annotated_types(nc: list[Token], f: int, header_end: int) -> dict[str, str]:
+    """Parameters declared as `name: T`, where T is one plain type that typeof() reports by name."""
+    types: dict[str, str] = {}
+    depth = 0
+    for i in range(f, min(header_end, len(nc) - 3) + 1):
+        spend()
+        tok = nc[i]
+        if tok.kind == "op" and tok.value in ("(", "[", "{", "<"):
+            depth += 1
+        elif tok.kind == "op" and tok.value in (")", "]", "}", ">"):
+            depth -= 1
+        elif (
+            depth == 1
+            and tok.kind == "name"
+            and (_is(nc[i - 1], "(") or _is(nc[i - 1], ","))
+            and _is(nc[i + 1], ":")
+            and nc[i + 2].kind == "name"
+            and nc[i + 2].value in _TYPEOF_NAMES
+            and (_is(nc[i + 3], ",") or _is(nc[i + 3], ")"))
+        ):
+            types[tok.value] = nc[i + 2].value
+    return types
 
 
 def _parse_function(nc: list[Token], f: int) -> tuple[list[str], int] | None:
@@ -351,5 +384,6 @@ def find_handlers(
             continue
         body = tokens[orig[header_end] + 1:end_idx]
         remote = "".join(t.value for t in nc[_expr_start(nc, i - 2):i - 1])
-        handlers.append(Handler(remote, kind, params, body, tok.line, path))
+        types = _annotated_types(nc, f, header_end)
+        handlers.append(Handler(remote, kind, params, body, tok.line, path, types))
     return handlers

@@ -120,6 +120,43 @@ def test_rg002_skips_a_string_checked_with_the_literal_first():
     assert "RG002" not in {f.rule for f in run(src)}
 
 
+def _rg001_hint(header: str, use: str = "store.Value = value") -> str:
+    src = f"R.OnServerEvent:Connect(function({header})\n  {use}\nend)\n"
+    return next(f for f in run(src) if f.rule == "RG001").hint
+
+
+def test_rg001_hint_names_the_annotated_type():
+    assert '~= "number"' in _rg001_hint("player, value: number", "stats.Value = value")
+    assert '~= "string"' in _rg001_hint("player: Player, value: string")
+    assert '~= "Vector3"' in _rg001_hint("player, other: number, value: Vector3")
+    assert '~= "boolean"' in _rg001_hint("player, value: boolean, other: string")
+
+
+def test_rg001_hint_keeps_the_placeholder_when_the_type_is_not_certain():
+    for header in (
+        "player, value",
+        "player, value: number?",
+        "player, value: number | string",
+        "player, value: Part",
+        "player, value: {number}",
+        "player, value: (number) -> number",
+        "player, value: Types.number",
+        "player, value: Array<number>",
+    ):
+        assert '~= "expected"' in _rg001_hint(header), header
+
+
+def test_rg001_hint_reads_a_named_handler_function():
+    src = (
+        "local function onBuy(player, value: number)\n"
+        "  stats.Value = value\n"
+        "end\n"
+        "R.OnServerEvent:Connect(onBuy)\n"
+    )
+    hint = next(f for f in run(src) if f.rule == "RG001").hint
+    assert '~= "number"' in hint
+
+
 def test_finding_fields_and_line():
     src = (
         "local cooldown = {}\n"
