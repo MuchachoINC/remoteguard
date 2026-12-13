@@ -120,6 +120,27 @@ remoteguard scan . --baseline baseline.json
 
 The first command records findings after config and inline suppressions. It still uses the usual exit threshold. The second reports and gates on findings absent from the baseline. A fingerprint survives line moves and whitespace changes. Use the same scan root when creating and applying a baseline.
 
+## pre-commit
+
+RemoteGuard ships a [pre-commit](https://pre-commit.com) hook from v0.2.0 onward. Add it to `.pre-commit-config.yaml`:
+
+```yaml
+repos:
+  - repo: https://github.com/MuchachoINC/remoteguard
+    rev: v0.2.0
+    hooks:
+      - id: remoteguard
+```
+
+Adding the entry only configures the hook. Run `pre-commit install` once in each clone to activate it, and `pre-commit run remoteguard --all-files` to check that it works.
+
+When a commit touches a `.lua` or `.luau` file (any letter case), the hook runs `remoteguard scan --strict .` from the repository root. It blocks the commit when a finding meets the threshold or when an input could not be fully checked, the same as the GitHub Action. It scans the whole tree, not just the staged files, so `remoteguard.toml` at the root applies as it does on the command line. Override `args` to scan a subfolder, apply a baseline, or drop `--strict`:
+
+```yaml
+      - id: remoteguard
+        args: [--strict, src, --baseline, baseline.json]
+```
+
 ## GitHub Actions
 
 Pin the action to a release commit and give the exact package version and the SHA-256 of its PyPI wheel. The values below are for v0.1.0. The action scans within the checkout and uses strict mode.

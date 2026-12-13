@@ -1,0 +1,8 @@
+- id: remoteguard
+  name: remoteguard
+  description: Scan Roblox Luau server remote handlers for unchecked client input.
+  entry: remoteguard scan
+  language: python
+  files: (?i)\.luau?$
+  pass_filenames: false
+  args: ["--strict", "."]
