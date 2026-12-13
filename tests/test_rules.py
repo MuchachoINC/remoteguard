@@ -108,16 +108,35 @@ def test_rg002_ignores_a_number_check_after_the_sink():
     assert rg002.message.startswith("Client value 'amount'")
 
 
-def test_rg002_skips_a_string_checked_with_the_literal_first():
+@pytest.mark.parametrize("check", [
+    'if "nil" == type(amount) then return end',
+    'if "string" == typeof(amount) then return end',
+    'warn(typeof(amount), "number")',
+])
+def test_rg002_wording_needs_a_real_number_comparison(check):
     src = (
         "local lastUsed = {}\n"
-        "R.OnServerEvent:Connect(function(player, name)\n"
+        "R.OnServerEvent:Connect(function(player, amount)\n"
         "  if lastUsed[player] then return end\n"
-        "  if \"string\" ~= typeof(name) then return end\n"
-        "  player.leaderstats.Title.Value = name\n"
+        f"  {check}\n"
+        "  player.Character.Humanoid:TakeDamage(amount)\n"
         "end)\n"
     )
-    assert "RG002" not in {f.rule for f in run(src)}
+    for f in run(src):
+        if f.rule == "RG002":
+            assert f.message.startswith("Client value 'amount'")
+
+
+def test_rg002_still_reports_after_a_literal_first_non_number_check():
+    src = (
+        "local lastUsed = {}\n"
+        "R.OnServerEvent:Connect(function(player, amount)\n"
+        "  if lastUsed[player] then return end\n"
+        "  if \"nil\" == type(amount) then return end\n"
+        "  player.Character.Humanoid:TakeDamage(amount)\n"
+        "end)\n"
+    )
+    assert "RG002" in {f.rule for f in run(src)}
 
 
 def _rg001_hint(header: str, use: str = "store.Value = value") -> str:
@@ -144,6 +163,36 @@ def test_rg001_hint_keeps_the_placeholder_when_the_type_is_not_certain():
         "player, value: Array<number>",
     ):
         assert '~= "expected"' in _rg001_hint(header), header
+
+
+def test_rg001_hint_ignores_the_return_type():
+    hint = _rg001_hint("player, value: number): (value: string) -> (")
+    assert '~= "number"' in hint
+    assert '~= "expected"' in _rg001_hint("player, value): (value: string) -> (")
+
+
+def test_rg001_hint_skips_a_type_the_file_redefines():
+    src = (
+        "type Vector3 = { x: number }\n"
+        "R.OnServerEvent:Connect(function(player, value: Vector3)\n"
+        "  store.Value = value\n"
+        "end)\n"
+    )
+    hint = next(f for f in run(src) if f.rule == "RG001").hint
+    assert '~= "expected"' in hint
+
+
+def test_rg001_hint_does_not_use_the_vector_alias():
+    assert '~= "expected"' in _rg001_hint("player, value: vector")
+
+
+def test_a_file_cut_off_inside_an_annotated_header_does_not_crash():
+    for src in (
+        "R.OnServerEvent:Connect(function(player, value: number",
+        "R.OnServerEvent:Connect(function(player, value:",
+        "R.OnServerEvent:Connect(function(player, value: number)",
+    ):
+        find_handlers(tokenize(src), "cut.server.luau")
 
 
 def test_rg001_hint_reads_a_named_handler_function():

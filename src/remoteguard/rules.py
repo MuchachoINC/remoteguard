@@ -242,24 +242,33 @@ def _alias(nc: list[Token], u: int) -> tuple[str, int] | None:
     return None
 
 
-def _type_literals(nc: list[Token], p: str, end: int | None = None) -> set[str]:
-    """Type names that `typeof(p)` or `type(p)` is compared with before token index end."""
-    found: set[str] = set()
-    for i, t in enumerate(nc[:end]):
-        if not (t.value in ("typeof", "type") and is_op(at(nc, i + 1), "(")
-                and at(nc, i + 2) is not None and nc[i + 2].value == p):
-            continue
-        lit = next((x for x in nc[i + 3:i + 6] if x.kind == "string"), None)
-        if lit is None and is_op(at(nc, i - 1), "==", "~="):
-            before = at(nc, i - 2)
-            lit = before if before is not None and before.kind == "string" else None
-        if lit is not None:
-            found.add(lit.value.strip("\"'"))
-    return found
-
-
 def _non_number_typed(nc: list[Token], p: str) -> bool:
-    return bool(_type_literals(nc, p) - {"number"})
+    for i, t in enumerate(nc):
+        if t.value in ("typeof", "type") and at(nc, i + 2) is not None and nc[i + 2].value == p:
+            lit = next((x for x in nc[i + 3:i + 6] if x.kind == "string"), None)
+            if lit is not None and lit.value.strip("\"'") != "number":
+                return True
+    return False
+
+
+def _number_checked(nc: list[Token], p: str, end: int) -> bool:
+    """A `typeof(p)` or `type(p)` comparison with "number", in either order, before token end."""
+    def is_number(tok: Token | None) -> bool:
+        return tok is not None and tok.kind == "string" and tok.value.strip("\"'") == "number"
+
+    for i, t in enumerate(nc[:end]):
+        if (
+            t.value in ("typeof", "type")
+            and is_op(at(nc, i + 1), "(")
+            and at(nc, i + 2) is not None
+            and nc[i + 2].value == p
+            and is_op(at(nc, i + 3), ")")
+        ):
+            after = is_op(at(nc, i + 4), "==", "~=") and is_number(at(nc, i + 5))
+            before = is_op(at(nc, i - 1), "==", "~=") and is_number(at(nc, i - 2))
+            if after or before:
+                return True
+    return False
 
 
 def _rg002(ctx: _Ctx, p: str) -> None:
@@ -280,7 +289,7 @@ def _rg002(ctx: _Ctx, p: str) -> None:
                 break
     if hits:
         line, sink, index = min(hits)
-        subject = "Client number" if "number" in _type_literals(nc, p, index) else "Client value"
+        subject = "Client number" if _number_checked(nc, p, index) else "Client value"
         ctx.add("RG002", line, f"{subject} '{p}' reaches {sink} without a range check.",
                 f"Clamp or bounds-check {p} (for example math.clamp) before using it.")
 
