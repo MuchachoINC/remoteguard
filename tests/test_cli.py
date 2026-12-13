@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 from time import perf_counter
 
 import pytest
@@ -304,3 +305,24 @@ def test_scan_skips_a_3000_deep_handler_and_continues(tmp_path, capsys):
     assert report["warnings"] == [warning]
     assert report["handlers"] == 1
     assert [(f["rule"], f["remote"]) for f in report["findings"]] == [("RG001", "other")]
+
+
+def test_pre_commit_hook_runs_a_real_cli_command(tmp_path, capsys):
+    hooks = (Path(__file__).resolve().parents[1] / ".pre-commit-hooks.yaml").read_text(encoding="utf-8")
+    fields = dict(
+        line.strip().removeprefix("- ").split(": ", 1) for line in hooks.splitlines() if ": " in line
+    )
+    assert fields["id"] == "remoteguard"
+    assert fields["language"] == "python"
+    assert fields["pass_filenames"] == "false"
+    assert fields["files"] == r"\.luau?$"
+    prog, *command = fields["entry"].split()
+    assert prog == "remoteguard"
+    (tmp_path / "Shop.server.luau").write_text(
+        "R.OnServerEvent:Connect(function(player, amount)\n  player.leaderstats.Coins.Value = amount\nend)\n",
+        encoding="utf-8",
+    )
+    args = json.loads(fields["args"])
+    assert args == ["."]
+    assert main([*command, str(tmp_path)]) == 1
+    assert "RG001" in capsys.readouterr().out
