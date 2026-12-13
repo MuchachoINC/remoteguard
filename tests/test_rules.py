@@ -122,9 +122,10 @@ def test_rg002_wording_needs_a_real_number_comparison(check):
         "  player.Character.Humanoid:TakeDamage(amount)\n"
         "end)\n"
     )
-    for f in run(src):
-        if f.rule == "RG002":
-            assert f.message.startswith("Client value 'amount'")
+    messages = [f.message for f in run(src) if f.rule == "RG002"]
+    if check.startswith("warn"):
+        assert messages, "RG002 must still fire"
+    assert all(message.startswith("Client value 'amount'") for message in messages)
 
 
 def test_rg002_still_reports_after_a_literal_first_non_number_check():
@@ -161,6 +162,7 @@ def test_rg001_hint_keeps_the_placeholder_when_the_type_is_not_certain():
         "player, value: (number) -> number",
         "player, value: Types.number",
         "player, value: Array<number>",
+        "player, value: vector",
     ):
         assert '~= "expected"' in _rg001_hint(header), header
 
@@ -182,8 +184,27 @@ def test_rg001_hint_skips_a_type_the_file_redefines():
     assert '~= "expected"' in hint
 
 
-def test_rg001_hint_does_not_use_the_vector_alias():
-    assert '~= "expected"' in _rg001_hint("player, value: vector")
+def test_rg001_hint_skips_a_generic_parameter_name():
+    for src in (
+        "local function onBuy<Vector3>(player, value: Vector3)\n  store.Value = value\nend\n"
+        "R.OnServerEvent:Connect(onBuy)\n",
+        "local function outer<string, T>()\n"
+        "  R.OnServerEvent:Connect(function(player, value: string)\n    store.Value = value\n  end)\n"
+        "end\n",
+    ):
+        hint = next(f for f in run(src) if f.rule == "RG001").hint
+        assert '~= "expected"' in hint, src
+
+
+def test_rg001_hint_survives_comparisons_elsewhere_in_the_file():
+    src = (
+        "local ok = a < b and c > d\n"
+        "R.OnServerEvent:Connect(function(player, value: number)\n"
+        "  store.Value = value\n"
+        "end)\n"
+    )
+    hint = next(f for f in run(src) if f.rule == "RG001").hint
+    assert '~= "number"' in hint
 
 
 def test_a_file_cut_off_inside_an_annotated_header_does_not_crash():

@@ -172,19 +172,25 @@ def _skip_type(nc: list[Token], p: int) -> int:
 _TYPEOF_NAMES = frozenset({
     "boolean", "number", "string", "buffer",
     "BrickColor", "CFrame", "Color3", "ColorSequence", "EnumItem", "Instance", "NumberRange",
-    "NumberSequence", "Ray", "Rect", "Region3", "TweenInfo", "UDim", "UDim2", "Vector2", "Vector3",
+    "NumberSequence", "Ray", "Rect", "Region3", "Region3int16", "TweenInfo", "UDim", "UDim2",
+    "Vector2", "Vector2int16", "Vector3", "Vector3int16",
 })
 
 
 def _declared_types(nc: list[Token]) -> frozenset[str]:
-    """Names the file declares with `type Name = ...`, which can shadow a built-in type."""
+    """Names the file can rebind as a type: `type Name = ...` and generic parameters `<T, U>`."""
     spend(len(nc))
-    return frozenset(
-        nc[i + 1].value
-        for i in range(len(nc) - 2)
-        if nc[i].kind == "name" and nc[i].value == "type" and nc[i + 1].kind == "name"
-        and (_is(nc[i + 2], "=") or _is(nc[i + 2], "<"))
-    )
+    names: set[str] = set()
+    for i in range(len(nc) - 2):
+        if nc[i].kind == "name" and nc[i].value == "type" and nc[i + 1].kind == "name" and (
+            _is(nc[i + 2], "=") or _is(nc[i + 2], "<")
+        ):
+            names.add(nc[i + 1].value)
+        if _is(nc[i], "<") and nc[i + 1].kind == "name" and (_is(nc[i + 2], ",") or _is(nc[i + 2], ">")
+                                                            or _is(nc[i + 2], "=") or _is(nc[i + 2], "...")):
+            end = _skip_group(nc, i, "<", ">")
+            names.update(tok.value for tok in nc[i + 1:end] if tok.kind == "name")
+    return frozenset(names)
 
 
 def _annotated_types(nc: list[Token], f: int, shadowed: frozenset[str]) -> dict[str, str]:
