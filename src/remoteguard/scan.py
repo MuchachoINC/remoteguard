@@ -9,7 +9,7 @@ from typing import Iterator
 
 from remoteguard.config import Config, inline_suppressions, is_suppressed
 from remoteguard.fileio import InputTooLarge, is_link, read_regular
-from remoteguard.handlers import AnalysisLimit, analysis_budget, find_handlers, spend
+from remoteguard.handlers import AnalysisLimit, analysis_budget, find_handlers, spend, uses_knit
 from remoteguard.rojo import SOURCE_EXTENSIONS, project_entry
 from remoteguard.rules import Finding, analyze, functions_for_file
 from remoteguard.tokenizer import Token, tokenize_with_warnings
@@ -147,6 +147,7 @@ def scan_path(root: Path, config: Config, *, mapped: dict[str, str | None] | Non
         source_lines = source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
         result.files_scanned += 1
         bindings = sum(token.kind == "name" and token.value in {"OnServerEvent", "OnServerInvoke"} for token in tokens)
+        bindings = bindings or uses_knit(tokens)
         try:
             with analysis_budget(_MAX_FILE_ANALYSIS_WORK):
                 if bindings:

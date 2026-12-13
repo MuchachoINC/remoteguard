@@ -234,3 +234,77 @@ def test_named_handler_depth_limit_keeps_the_boundary():
             + "remote.OnServerInvoke = callback\n"
         )
         assert len(find(src)) == expected_handlers
+
+
+KNIT_SERVICE = (
+    'local Knit = require(game:GetService("ReplicatedStorage").Packages.Knit)\n'
+    "local ShopService = Knit.CreateService {\n"
+    '  Name = "ShopService",\n'
+    "  Client = { Refund = Knit.CreateSignal() },\n"
+    "}\n"
+    "function ShopService.Client:Buy(player, itemId, amount)\n"
+    "  player.leaderstats.Coins.Value -= amount\n"
+    "end\n"
+    "function ShopService.Client.Gift(self, player, amount: number)\n"
+    "  player.leaderstats.Coins.Value += amount\n"
+    "end\n"
+    "function ShopService:AddCoins(player, amount)\n"
+    "  player.leaderstats.Coins.Value += amount\n"
+    "end\n"
+    "function ShopService:KnitStart()\n"
+    "  self.Client.Refund:Connect(function(player, orderId)\n"
+    "    self.Orders[orderId] = nil\n"
+    "  end)\n"
+    "end\n"
+    "return ShopService\n"
+)
+
+
+def _handlers(src: str):
+    from remoteguard.handlers import find_handlers
+    from remoteguard.tokenizer import tokenize
+
+    return find_handlers(tokenize(src), "ShopService.luau")
+
+
+def test_knit_client_methods_and_signals_are_handlers():
+    found = {h.remote: h for h in _handlers(KNIT_SERVICE)}
+    assert set(found) == {"ShopService.Client:Buy", "ShopService.Client.Gift", "self.Client.Refund"}
+    assert found["ShopService.Client:Buy"].params == ["player", "itemId", "amount"]
+    assert found["ShopService.Client:Buy"].kind == "invoke"
+    # The dot form names the service table first; the player comes second.
+    assert found["ShopService.Client.Gift"].params == ["player", "amount"]
+    assert found["ShopService.Client.Gift"].types == {"amount": "number"}
+    assert found["self.Client.Refund"].params == ["player", "orderId"]
+    assert found["self.Client.Refund"].kind == "event"
+
+
+def test_client_tables_are_ignored_without_a_knit_service():
+    src = KNIT_SERVICE.replace("Knit.CreateService {", "{").replace("Knit.CreateSignal()", "Signal.new()")
+    assert _handlers(src) == []
+
+
+def test_knit_method_shapes_that_are_not_client_methods():
+    for definition in (
+        "function Client:Buy(player, amount)",
+        "function ShopService.Client.Helpers.Buy(self, player, amount)",
+        "function ShopService:Client(player, amount)",
+        "function ShopService.Client.Buy()",
+    ):
+        src = "local S = Knit.CreateService {}\n" + definition + "\n  store.Value = amount\nend\n"
+        assert _handlers(src) == [], definition
+
+
+def test_knit_services_are_scanned_end_to_end(tmp_path):
+    from remoteguard.config import load_config
+    from remoteguard.scan import scan_path
+
+    (tmp_path / "ShopService.luau").write_text(KNIT_SERVICE, encoding="utf-8")
+    result = scan_path(tmp_path, load_config(tmp_path))
+    assert result.handlers == 3
+    by_remote = {(f.remote, f.rule) for f in result.findings}
+    assert ("ShopService.Client:Buy", "RG001") in by_remote
+    assert ("ShopService.Client:Buy", "RG002") in by_remote
+    assert ("ShopService.Client.Gift", "RG002") in by_remote
+    assert ("self.Client.Refund", "RG005") in by_remote
+    assert not any(remote.startswith("ShopService:AddCoins") for remote, _ in by_remote)

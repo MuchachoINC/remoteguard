@@ -185,7 +185,7 @@ Config, baselines and inline suppressions can hide findings. Review changes to t
 
 ## What it doesn't catch
 
-RemoteGuard follows token patterns within a file. It only sees direct `OnServerEvent` and `OnServerInvoke` bindings, so handlers registered through a networking library such as Knit or Blink are not checked. It can miss other indirect bindings, validation in other modules, and application-specific permissions or state invariants. Review each finding against the surrounding code and test the server's validation independently.
+RemoteGuard follows token patterns within a file. It sees direct `OnServerEvent` and `OnServerInvoke` bindings and, in files that call `CreateService`, Knit service methods and signals written as `function Service.Client:Method(...)` and `Service.Client.Signal:Connect(...)`. Client functions written inside the `Client = { ... }` table, and handlers registered through other networking libraries such as Blink, are not checked. It can miss other indirect bindings, validation in other modules, and application-specific permissions or state invariants. Review each finding against the surrounding code and test the server's validation independently.
 
 ## License
 

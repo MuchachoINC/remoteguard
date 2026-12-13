@@ -394,6 +394,30 @@ def _name_chain(nc: list[Token], p: int) -> tuple[str, int]:
     return name, p
 
 
+def uses_knit(tokens: list[Token]) -> bool:
+    """The file builds a Knit service, so its `Client` table is exposed to players."""
+    return any(tok.kind == "name" and tok.value == "CreateService" for tok in tokens)
+
+
+def _knit_method(nc: list[Token], f: int) -> tuple[str, bool] | None:
+    """For `function Service.Client:Method(` at f, return (display name, defined with a colon)."""
+    p = f + 1
+    parts: list[str] = []
+    seps: list[str] = []
+    while p < len(nc) and nc[p].kind == "name":
+        parts.append(nc[p].value)
+        p += 1
+        if p + 1 < len(nc) and nc[p].kind == "op" and nc[p].value in (".", ":") and nc[p + 1].kind == "name":
+            seps.append(nc[p].value)
+            p += 1
+        else:
+            break
+    if len(parts) < 3 or parts[-2] != "Client" or ":" in seps[:-1]:
+        return None
+    name = "".join(part + sep for part, sep in zip(parts, seps)) + parts[-1]
+    return name, seps[-1] == ":"
+
+
 def find_handlers(
     tokens: list[Token], path: str, *, warnings: list[str] | None = None
 ) -> list[Handler]:
@@ -403,14 +427,33 @@ def find_handlers(
     expression_start = -1
     handlers: list[Handler] = []
     shadowed: frozenset[str] | None = None
+    knit = uses_knit(nc)
     for i, tok in enumerate(nc):
         spend()
         expression_start = _observe_scope(nc, i, scopes, expression_start)
-        if tok.kind != "name" or tok.value not in ("OnServerEvent", "OnServerInvoke"):
+        drop_self = False
+        remote: str | None = None
+        if knit and _is(tok, "function"):
+            # A method on a Knit service's Client table is callable by any player.
+            method = _knit_method(nc, i)
+            if method is None:
+                continue
+            remote, colon = method
+            kind, arg, drop_self = "invoke", i, not colon
+        elif (
+            knit and tok.kind == "name" and tok.value == "Client"
+            and i >= 2 and _is(nc[i - 1], ".")
+            and i + 5 < len(nc) and _is(nc[i + 1], ".") and nc[i + 2].kind == "name"
+            and _is(nc[i + 3], ":") and nc[i + 4].value in _CONNECT_METHODS and _is(nc[i + 5], "(")
+        ):
+            # A Knit client signal: `self.Client.Signal:Connect(function(player, ...)`.
+            remote = "".join(t.value for t in nc[_expr_start(nc, i + 2):i + 3])
+            kind, arg = "event", i + 6
+        elif tok.kind != "name" or tok.value not in ("OnServerEvent", "OnServerInvoke"):
             continue
-        if i < 2 or not _is(nc[i - 1], "."):
+        elif i < 2 or not _is(nc[i - 1], "."):
             continue
-        if tok.value == "OnServerEvent":
+        elif tok.value == "OnServerEvent":
             if not (i + 3 < len(nc) and _is(nc[i + 1], ":") and nc[i + 2].value in _CONNECT_METHODS
                     and _is(nc[i + 3], "(")):
                 continue
@@ -432,6 +475,11 @@ def find_handlers(
         if parsed is None:
             continue
         params, header_end = parsed
+        if drop_self:
+            # `function Service.Client.Method(self, player, ...)` names the service table first.
+            if not params:
+                continue
+            params = params[1:]
         # The outer function itself does not count toward the nested-block limit.
         end_idx = match_block_end(tokens, orig[f], max_depth=_MAX_HANDLER_NESTING + 1)
         if end_idx < 0:
@@ -442,7 +490,8 @@ def find_handlers(
                 )
             continue
         body = tokens[orig[header_end] + 1:end_idx]
-        remote = "".join(t.value for t in nc[_expr_start(nc, i - 2):i - 1])
+        if remote is None:
+            remote = "".join(t.value for t in nc[_expr_start(nc, i - 2):i - 1])
         if shadowed is None:
             shadowed = _declared_types(nc)
         types = _annotated_types(nc, f, shadowed)
