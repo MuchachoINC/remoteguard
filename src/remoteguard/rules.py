@@ -198,7 +198,7 @@ def _rg001(ctx: _Ctx, p: str) -> None:
                 f"Check typeof({p}) before passing it on, or confirm the callee validates it.", "low")
     else:
         ctx.add("RG001", line, f"Client-supplied '{p}' is used before any type check; a type annotation is not a runtime check.",
-                f"Add `if typeof({p}) ~= \"expected\" then return end` before using it.")
+                f"Add `if typeof({p}) ~= \"{ctx.h.types.get(p, 'expected')}\" then return end` before using it.")
 
 
 # --- RG002 ---------------------------------------------------------------------------
@@ -251,11 +251,22 @@ def _non_number_typed(nc: list[Token], p: str) -> bool:
     return False
 
 
-def _number_typed(nc: list[Token], p: str) -> bool:
-    for i, t in enumerate(nc):
-        if t.value in ("typeof", "type") and at(nc, i + 2) is not None and nc[i + 2].value == p:
-            lit = next((x for x in nc[i + 3:i + 6] if x.kind == "string"), None)
-            if lit is not None and lit.value.strip("\"'") == "number":
+def _number_checked(nc: list[Token], p: str, end: int) -> bool:
+    """A `typeof(p)` or `type(p)` comparison with "number", in either order, before token end."""
+    def is_number(tok: Token | None) -> bool:
+        return tok is not None and tok.kind == "string" and tok.value.strip("\"'") == "number"
+
+    for i, t in enumerate(nc[:end]):
+        if (
+            t.value in ("typeof", "type")
+            and is_op(at(nc, i + 1), "(")
+            and at(nc, i + 2) is not None
+            and nc[i + 2].value == p
+            and is_op(at(nc, i + 3), ")")
+        ):
+            after = is_op(at(nc, i + 4), "==", "~=") and is_number(at(nc, i + 5))
+            before = is_op(at(nc, i - 1), "==", "~=") and is_number(at(nc, i - 2))
+            if after or before:
                 return True
     return False
 
@@ -274,11 +285,11 @@ def _rg002(ctx: _Ctx, p: str) -> None:
         for u in uses(nc, name, start):
             sink = _sink(nc, u)
             if sink and not inline_bound(nc, u) and not check(nc, name, u, "bound"):
-                hits.append((nc[u].line, sink))
+                hits.append((nc[u].line, sink, u))
                 break
     if hits:
-        line, sink = min(hits)
-        subject = "Client number" if _number_typed(nc, p) else "Client value"
+        line, sink, index = min(hits)
+        subject = "Client number" if _number_checked(nc, p, index) else "Client value"
         ctx.add("RG002", line, f"{subject} '{p}' reaches {sink} without a range check.",
                 f"Clamp or bounds-check {p} (for example math.clamp) before using it.")
 

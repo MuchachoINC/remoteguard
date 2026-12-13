@@ -54,6 +54,7 @@ class Handler:
     body: list[Token]
     line: int
     path: str
+    types: dict[str, str] = field(default_factory=dict)
 
 
 def _is(tok: Token, value: str) -> bool:
@@ -165,6 +166,96 @@ def _skip_type(nc: list[Token], p: int) -> int:
             continue
         return p
     return p
+
+
+# Annotations whose name is exactly what typeof() returns for a value of that type.
+_TYPEOF_NAMES = frozenset({
+    "boolean", "number", "string", "buffer",
+    "BrickColor", "CFrame", "Color3", "ColorSequence", "EnumItem", "Instance", "NumberRange",
+    "NumberSequence", "Ray", "Rect", "Region3", "Region3int16", "TweenInfo", "UDim", "UDim2",
+    "Vector2", "Vector2int16", "Vector3", "Vector3int16",
+})
+
+
+_MAX_GENERIC_TOKENS = 256
+
+
+def _generic_names(nc: list[Token], lt: int) -> set[str]:
+    """Names declared by the generic list opening at lt: outer-level names after `<` or `,`.
+
+    The walk is bounded and stops at a keyword, so a `<` that is really a comparison
+    cannot make it run through the rest of the file.
+    """
+    names: set[str] = set()
+    depth = 0
+    for i in range(lt, min(len(nc), lt + _MAX_GENERIC_TOKENS)):
+        spend()
+        tok = nc[i]
+        if tok.kind == "keyword":
+            break
+        if tok.kind == "op" and tok.value in ("<", "(", "{", "["):
+            depth += 1
+        elif tok.kind == "op" and tok.value in (">", ")", "}", "]"):
+            depth -= 1
+            if depth <= 0:
+                break
+        elif depth == 1 and tok.kind == "name" and (_is(nc[i - 1], "<") or _is(nc[i - 1], ",")):
+            names.add(tok.value)
+    return names
+
+
+def _declared_types(nc: list[Token]) -> frozenset[str]:
+    """Names the file can rebind as a type: `type Name = ...` and generic parameters `<T, U>`."""
+    spend(len(nc))
+    names: set[str] = set()
+    for i in range(len(nc) - 2):
+        tok = nc[i]
+        if tok.kind == "name" and tok.value == "type" and nc[i + 1].kind == "name":
+            if _is(nc[i + 2], "="):
+                names.add(nc[i + 1].value)
+            elif _is(nc[i + 2], "<"):
+                names.add(nc[i + 1].value)
+                names |= _generic_names(nc, i + 2)
+        elif _is(tok, "function"):
+            p = i + 1
+            while p < len(nc) and (nc[p].kind == "name" or (nc[p].kind == "op" and nc[p].value in (".", ":"))):
+                p += 1
+            if p < len(nc) and _is(nc[p], "<"):
+                names |= _generic_names(nc, p)
+    return frozenset(names)
+
+
+def _annotated_types(nc: list[Token], f: int, shadowed: frozenset[str]) -> dict[str, str]:
+    """Parameters declared as `name: T`, where T is one plain type that typeof() reports by name."""
+    p = f + 1
+    while p < len(nc) and (nc[p].kind == "name" or (nc[p].kind == "op" and nc[p].value in (".", ":"))):
+        p += 1
+    if p < len(nc) and _is(nc[p], "<"):
+        p = _skip_group(nc, p, "<", ">") + 1
+    types: dict[str, str] = {}
+    depth = 0
+    for i in range(p, len(nc)):
+        spend()
+        tok = nc[i]
+        if tok.kind == "op" and tok.value in ("(", "[", "{", "<"):
+            depth += 1
+        elif tok.kind == "op" and tok.value in (")", "]", "}", ">"):
+            depth -= 1
+            if depth <= 0:
+                break
+        elif (
+            depth == 1
+            and tok.kind == "name"
+            and i + 3 < len(nc)
+            and (_is(nc[i - 1], "(") or _is(nc[i - 1], ","))
+            and _is(nc[i + 1], ":")
+            and nc[i + 2].kind == "name"
+            and nc[i + 2].value in _TYPEOF_NAMES
+            and nc[i + 2].value not in shadowed
+            and (_is(nc[i + 3], ",") or _is(nc[i + 3], ")"))
+        ):
+            types[tok.value] = nc[i + 2].value
+    return types
 
 
 def _parse_function(nc: list[Token], f: int) -> tuple[list[str], int] | None:
@@ -311,6 +402,7 @@ def find_handlers(
     scopes = [_Scope("file")]
     expression_start = -1
     handlers: list[Handler] = []
+    shadowed: frozenset[str] | None = None
     for i, tok in enumerate(nc):
         spend()
         expression_start = _observe_scope(nc, i, scopes, expression_start)
@@ -351,5 +443,8 @@ def find_handlers(
             continue
         body = tokens[orig[header_end] + 1:end_idx]
         remote = "".join(t.value for t in nc[_expr_start(nc, i - 2):i - 1])
-        handlers.append(Handler(remote, kind, params, body, tok.line, path))
+        if shadowed is None:
+            shadowed = _declared_types(nc)
+        types = _annotated_types(nc, f, shadowed)
+        handlers.append(Handler(remote, kind, params, body, tok.line, path, types))
     return handlers

@@ -4,9 +4,11 @@ from pathlib import Path
 
 import pytest
 
+from remoteguard.config import load_config
 from remoteguard.guards import is_guarded
 from remoteguard.handlers import find_handlers
 from remoteguard.rules import RULES, Finding, analyze
+from remoteguard.scan import scan_path
 from remoteguard.tokenizer import tokenize
 
 FIXTURES = Path(__file__).parent / "fixtures" / "rules"
@@ -79,6 +81,190 @@ def test_rg002_says_client_number_when_typeof_checked():
     (f,) = run(src)
     assert f.rule == "RG002"
     assert f.message.startswith("Client number 'amount'")
+
+
+def test_rg002_recognizes_a_number_check_with_the_literal_first():
+    src = (
+        "local lastUsed = {}\n"
+        "R.OnServerEvent:Connect(function(player, amount)\n"
+        "  if lastUsed[player] then return end\n"
+        "  if \"number\" ~= typeof(amount) then return end\n"
+        "  player.Character.Humanoid:TakeDamage(amount)\n"
+        "end)\n"
+    )
+    (f,) = run(src)
+    assert f.rule == "RG002"
+    assert f.message.startswith("Client number 'amount'")
+
+
+def test_rg002_ignores_a_number_check_after_the_sink():
+    src = (
+        "local lastUsed = {}\n"
+        "R.OnServerEvent:Connect(function(player, amount)\n"
+        "  if lastUsed[player] then return end\n"
+        "  player.Character.Humanoid:TakeDamage(amount)\n"
+        "  if typeof(amount) ~= \"number\" then return end\n"
+        "end)\n"
+    )
+    rg002 = next(f for f in run(src) if f.rule == "RG002")
+    assert rg002.message.startswith("Client value 'amount'")
+
+
+@pytest.mark.parametrize("check", [
+    'if "nil" == type(amount) then return end',
+    'if "string" == typeof(amount) then return end',
+    'warn(typeof(amount), "number")',
+])
+def test_rg002_wording_needs_a_real_number_comparison(check):
+    src = (
+        "local lastUsed = {}\n"
+        "R.OnServerEvent:Connect(function(player, amount)\n"
+        "  if lastUsed[player] then return end\n"
+        f"  {check}\n"
+        "  player.Character.Humanoid:TakeDamage(amount)\n"
+        "end)\n"
+    )
+    messages = [f.message for f in run(src) if f.rule == "RG002"]
+    if check.startswith("warn"):
+        assert messages, "RG002 must still fire"
+    assert all(message.startswith("Client value 'amount'") for message in messages)
+
+
+def test_rg002_still_reports_after_a_literal_first_non_number_check():
+    src = (
+        "local lastUsed = {}\n"
+        "R.OnServerEvent:Connect(function(player, amount)\n"
+        "  if lastUsed[player] then return end\n"
+        "  if \"nil\" == type(amount) then return end\n"
+        "  player.Character.Humanoid:TakeDamage(amount)\n"
+        "end)\n"
+    )
+    assert "RG002" in {f.rule for f in run(src)}
+
+
+def _rg001_hint(header: str, use: str = "store.Value = value") -> str:
+    src = f"R.OnServerEvent:Connect(function({header})\n  {use}\nend)\n"
+    return next(f for f in run(src) if f.rule == "RG001").hint
+
+
+def test_rg001_hint_names_the_annotated_type():
+    assert '~= "number"' in _rg001_hint("player, value: number", "stats.Value = value")
+    assert '~= "string"' in _rg001_hint("player: Player, value: string")
+    assert '~= "Vector3"' in _rg001_hint("player, other: number, value: Vector3")
+    assert '~= "boolean"' in _rg001_hint("player, value: boolean, other: string")
+
+
+def test_rg001_hint_keeps_the_placeholder_when_the_type_is_not_certain():
+    for header in (
+        "player, value",
+        "player, value: number?",
+        "player, value: number | string",
+        "player, value: Part",
+        "player, value: {number}",
+        "player, value: (number) -> number",
+        "player, value: Types.number",
+        "player, value: Array<number>",
+        "player, value: vector",
+    ):
+        assert '~= "expected"' in _rg001_hint(header), header
+
+
+def test_rg001_hint_ignores_the_return_type():
+    hint = _rg001_hint("player, value: number): (value: string) -> (")
+    assert '~= "number"' in hint
+    assert '~= "expected"' in _rg001_hint("player, value): (value: string) -> (")
+
+
+def test_rg001_hint_skips_a_type_the_file_redefines():
+    src = (
+        "type Vector3 = { x: number }\n"
+        "R.OnServerEvent:Connect(function(player, value: Vector3)\n"
+        "  store.Value = value\n"
+        "end)\n"
+    )
+    hint = next(f for f in run(src) if f.rule == "RG001").hint
+    assert '~= "expected"' in hint
+
+
+def test_rg001_hint_skips_a_generic_parameter_name():
+    for src in (
+        "local function onBuy<Vector3>(player, value: Vector3)\n  store.Value = value\nend\n"
+        "R.OnServerEvent:Connect(onBuy)\n",
+        "local function outer<string, T>()\n"
+        "  R.OnServerEvent:Connect(function(player, value: string)\n    store.Value = value\n  end)\n"
+        "end\n",
+    ):
+        hint = next(f for f in run(src) if f.rule == "RG001").hint
+        assert '~= "expected"' in hint, src
+
+
+def test_rg001_hint_survives_comparisons_elsewhere_in_the_file():
+    src = (
+        "local ok = a < b and c > d\n"
+        "R.OnServerEvent:Connect(function(player, value: number)\n"
+        "  store.Value = value\n"
+        "end)\n"
+    )
+    hint = next(f for f in run(src) if f.rule == "RG001").hint
+    assert '~= "number"' in hint
+
+
+def test_rg001_hint_ignores_type_arguments_used_elsewhere():
+    src = (
+        "local items: List<number> = {}\n"
+        "R.OnServerEvent:Connect(function(player, value: number)\n"
+        "  store.Value = value\n"
+        "end)\n"
+    )
+    hint = next(f for f in run(src) if f.rule == "RG001").hint
+    assert '~= "number"' in hint
+
+
+def test_rg001_hint_ignores_names_inside_a_generic_default():
+    src = (
+        "type Options<T = List<number>> = { value: T }\n"
+        "R.OnServerEvent:Connect(function(player, value: number)\n"
+        "  store.Value = value\n"
+        "end)\n"
+    )
+    hint = next(f for f in run(src) if f.rule == "RG001").hint
+    assert '~= "number"' in hint
+
+
+@pytest.mark.parametrize("line", [
+    "table.insert(flags, {score < cap, active})",
+    "type F<T = typeof(if version < 20 then a else b)> = T",
+])
+def test_many_comparisons_do_not_use_up_the_analysis_budget(tmp_path, line):
+    src = (line + "\n") * 900 + (
+        "R.OnServerEvent:Connect(function(player, value: number)\n"
+        "  store.Value = value\n"
+        "end)\n"
+    )
+    (tmp_path / "Flags.server.luau").write_text(src, encoding="utf-8")
+    result = scan_path(tmp_path, load_config(tmp_path))
+    assert not result.warnings
+    assert {f.rule for f in result.findings} >= {"RG001", "RG002", "RG005"}
+
+
+def test_a_file_cut_off_inside_an_annotated_header_does_not_crash():
+    for src in (
+        "R.OnServerEvent:Connect(function(player, value: number",
+        "R.OnServerEvent:Connect(function(player, value:",
+        "R.OnServerEvent:Connect(function(player, value: number)",
+    ):
+        find_handlers(tokenize(src), "cut.server.luau")
+
+
+def test_rg001_hint_reads_a_named_handler_function():
+    src = (
+        "local function onBuy(player, value: number)\n"
+        "  stats.Value = value\n"
+        "end\n"
+        "R.OnServerEvent:Connect(onBuy)\n"
+    )
+    hint = next(f for f in run(src) if f.rule == "RG001").hint
+    assert '~= "number"' in hint
 
 
 def test_finding_fields_and_line():
