@@ -251,6 +251,15 @@ def _non_number_typed(nc: list[Token], p: str) -> bool:
     return False
 
 
+def _number_typed(nc: list[Token], p: str) -> bool:
+    for i, t in enumerate(nc):
+        if t.value in ("typeof", "type") and at(nc, i + 2) is not None and nc[i + 2].value == p:
+            lit = next((x for x in nc[i + 3:i + 6] if x.kind == "string"), None)
+            if lit is not None and lit.value.strip("\"'") == "number":
+                return True
+    return False
+
+
 def _rg002(ctx: _Ctx, p: str) -> None:
     nc = ctx.nc
     if _non_number_typed(nc, p):
@@ -269,7 +278,8 @@ def _rg002(ctx: _Ctx, p: str) -> None:
                 break
     if hits:
         line, sink = min(hits)
-        ctx.add("RG002", line, f"Client number '{p}' reaches {sink} without a range check.",
+        subject = "Client number" if _number_typed(nc, p) else "Client value"
+        ctx.add("RG002", line, f"{subject} '{p}' reaches {sink} without a range check.",
                 f"Clamp or bounds-check {p} (for example math.clamp) before using it.")
 
 

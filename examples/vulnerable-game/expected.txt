@@ -16,7 +16,7 @@ src/server/Shop.server.luau:5: RG005 [medium] No rate-limit pattern recognized. 
 src/server/Shop.server.luau:6: RG001 [high] Client-supplied 'amount' is used before any type check; a type annotation is not a runtime check. (Remotes.Shop)
   preview.Value = amount
   Add `if typeof(amount) ~= "expected" then return end` before using it.
-src/server/Shop.server.luau:6: RG002 [high] Client number 'amount' reaches .Value without a range check. (Remotes.Shop)
+src/server/Shop.server.luau:6: RG002 [high] Client value 'amount' reaches .Value without a range check. (Remotes.Shop)
   preview.Value = amount
   Clamp or bounds-check amount (for example math.clamp) before using it.
 7 findings in 4 remote handlers across 4 scanned files.
