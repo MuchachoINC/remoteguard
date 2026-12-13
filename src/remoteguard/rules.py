@@ -242,22 +242,24 @@ def _alias(nc: list[Token], u: int) -> tuple[str, int] | None:
     return None
 
 
+def _type_literals(nc: list[Token], p: str, end: int | None = None) -> set[str]:
+    """Type names that `typeof(p)` or `type(p)` is compared with before token index end."""
+    found: set[str] = set()
+    for i, t in enumerate(nc[:end]):
+        if not (t.value in ("typeof", "type") and is_op(at(nc, i + 1), "(")
+                and at(nc, i + 2) is not None and nc[i + 2].value == p):
+            continue
+        lit = next((x for x in nc[i + 3:i + 6] if x.kind == "string"), None)
+        if lit is None and is_op(at(nc, i - 1), "==", "~="):
+            before = at(nc, i - 2)
+            lit = before if before is not None and before.kind == "string" else None
+        if lit is not None:
+            found.add(lit.value.strip("\"'"))
+    return found
+
+
 def _non_number_typed(nc: list[Token], p: str) -> bool:
-    for i, t in enumerate(nc):
-        if t.value in ("typeof", "type") and at(nc, i + 2) is not None and nc[i + 2].value == p:
-            lit = next((x for x in nc[i + 3:i + 6] if x.kind == "string"), None)
-            if lit is not None and lit.value.strip("\"'") != "number":
-                return True
-    return False
-
-
-def _number_typed(nc: list[Token], p: str) -> bool:
-    for i, t in enumerate(nc):
-        if t.value in ("typeof", "type") and at(nc, i + 2) is not None and nc[i + 2].value == p:
-            lit = next((x for x in nc[i + 3:i + 6] if x.kind == "string"), None)
-            if lit is not None and lit.value.strip("\"'") == "number":
-                return True
-    return False
+    return bool(_type_literals(nc, p) - {"number"})
 
 
 def _rg002(ctx: _Ctx, p: str) -> None:
@@ -274,11 +276,11 @@ def _rg002(ctx: _Ctx, p: str) -> None:
         for u in uses(nc, name, start):
             sink = _sink(nc, u)
             if sink and not inline_bound(nc, u) and not check(nc, name, u, "bound"):
-                hits.append((nc[u].line, sink))
+                hits.append((nc[u].line, sink, u))
                 break
     if hits:
-        line, sink = min(hits)
-        subject = "Client number" if _number_typed(nc, p) else "Client value"
+        line, sink, index = min(hits)
+        subject = "Client number" if "number" in _type_literals(nc, p, index) else "Client value"
         ctx.add("RG002", line, f"{subject} '{p}' reaches {sink} without a range check.",
                 f"Clamp or bounds-check {p} (for example math.clamp) before using it.")
 

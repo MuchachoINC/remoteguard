@@ -81,6 +81,45 @@ def test_rg002_says_client_number_when_typeof_checked():
     assert f.message.startswith("Client number 'amount'")
 
 
+def test_rg002_recognizes_a_number_check_with_the_literal_first():
+    src = (
+        "local lastUsed = {}\n"
+        "R.OnServerEvent:Connect(function(player, amount)\n"
+        "  if lastUsed[player] then return end\n"
+        "  if \"number\" ~= typeof(amount) then return end\n"
+        "  player.Character.Humanoid:TakeDamage(amount)\n"
+        "end)\n"
+    )
+    (f,) = run(src)
+    assert f.rule == "RG002"
+    assert f.message.startswith("Client number 'amount'")
+
+
+def test_rg002_ignores_a_number_check_after_the_sink():
+    src = (
+        "local lastUsed = {}\n"
+        "R.OnServerEvent:Connect(function(player, amount)\n"
+        "  if lastUsed[player] then return end\n"
+        "  player.Character.Humanoid:TakeDamage(amount)\n"
+        "  if typeof(amount) ~= \"number\" then return end\n"
+        "end)\n"
+    )
+    rg002 = next(f for f in run(src) if f.rule == "RG002")
+    assert rg002.message.startswith("Client value 'amount'")
+
+
+def test_rg002_skips_a_string_checked_with_the_literal_first():
+    src = (
+        "local lastUsed = {}\n"
+        "R.OnServerEvent:Connect(function(player, name)\n"
+        "  if lastUsed[player] then return end\n"
+        "  if \"string\" ~= typeof(name) then return end\n"
+        "  player.leaderstats.Title.Value = name\n"
+        "end)\n"
+    )
+    assert "RG002" not in {f.rule for f in run(src)}
+
+
 def test_finding_fields_and_line():
     src = (
         "local cooldown = {}\n"

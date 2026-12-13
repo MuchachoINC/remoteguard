@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- RG002 now says "Client value" until a `typeof` or `type` number check has run before the sink, and recognizes type checks written with the literal first (`"number" ~= typeof(x)`).
 - Added a pre-commit hook (`id: remoteguard`) that scans the repository when a commit touches Lua or Luau files.
 - Hardened the GitHub workflows: a seven-day Dependabot cooldown, per-job write permissions for CodeQL, cancelling superseded pull request runs, and a zizmor workflow audit in the security checks.
 - Documented how to check a release's PyPI provenance in SECURITY.md.
