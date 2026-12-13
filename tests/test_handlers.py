@@ -355,3 +355,43 @@ def test_knit_services_are_scanned_end_to_end(tmp_path):
     assert ("ShopService.Client.Gift", "RG002") in by_remote
     assert ("self.Client.Refund", "RG005") in by_remote
     assert not any(remote.startswith("ShopService:AddCoins") for remote, _ in by_remote)
+
+
+def test_knit_service_names_survive_annotations_require_and_casts():
+    for creation in (
+        "local S: any = Knit.CreateService {}",
+        "local S: Knit.Service = Knit.CreateService {}",
+        "local S = require(Packages.Knit).CreateService {}",
+        "local S = (Knit.CreateService({}) :: any)",
+    ):
+        src = creation + "\nfunction S.Client:Buy(player, amount)\n  store.Value = amount\nend\n"
+        (handler,) = _handlers(src)
+        assert handler.remote == "S.Client:Buy", creation
+
+
+def test_generic_return_type_does_not_cut_the_handler_body_short():
+    for header in (
+        "local S = Knit.CreateService {}\nfunction S.Client:Buy(player, amount): Result<number?>",
+        "R.OnServerInvoke = function(player, amount): Array<number>",
+    ):
+        src = header + "\n  if amount then\n    print(1)\n  end\n  store.Value = amount\nend\n"
+        (handler,) = _handlers(src)
+        assert any(t.value == "store" for t in handler.body), header
+
+
+def test_self_client_signal_counts_only_inside_the_service():
+    src = (
+        "local S = Knit.CreateService {}\n"
+        "function Other:Start()\n"
+        "  self.Client.Changed:Connect(function(player, value)\n    store.Value = value\n  end)\n"
+        "end\n"
+    )
+    assert _handlers(src) == []
+
+
+def test_a_file_with_its_own_create_service_function_is_not_knit():
+    src = (
+        "local function CreateService(t) return t end\nlocal S = CreateService({})\n"
+        "function S.Client:Buy(player, amount)\n  store.Value = amount\nend\n"
+    )
+    assert _handlers(src) == []

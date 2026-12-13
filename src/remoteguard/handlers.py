@@ -70,8 +70,18 @@ def _is_expr_if(prev: Token | None) -> bool:
     return prev.kind == "keyword" and prev.value in _EXPR_KEYWORDS
 
 
-def match_block_end(tokens: list[Token], start_index: int, *, max_depth: int | None = None) -> int:
-    """Index of the closing token, or -1 if the optional depth limit is exceeded."""
+def match_block_end(
+    tokens: list[Token],
+    start_index: int,
+    *,
+    max_depth: int | None = None,
+    header_end: int | None = None,
+) -> int:
+    """Index of the closing token, or -1 if the optional depth limit is exceeded.
+
+    header_end is the last token of a function header; a return type such as
+    `Array<number>` must not make the first `if` of the body look like an expression.
+    """
     last = len(tokens) - 1
     depth = 0
     prev: Token | None = None
@@ -79,6 +89,8 @@ def match_block_end(tokens: list[Token], start_index: int, *, max_depth: int | N
         spend()
         tok = tokens[i]
         if tok.kind == "comment":
+            continue
+        if header_end is not None and start_index < i <= header_end:
             continue
         if tok.kind == "keyword":
             if tok.value in _OPENERS and not (tok.value == "if" and _is_expr_if(prev)):
@@ -395,23 +407,63 @@ def _name_chain(nc: list[Token], p: int) -> tuple[str, int]:
     return name, p
 
 
+_MAX_SERVICE_LOOKBACK = 64
+
+
+def _call_chain_start(nc: list[Token], i: int) -> int:
+    """Start of the `Knit.` or `require(path).` chain that ends at nc[i]."""
+    s = i
+    while s >= 2 and _is(nc[s - 1], "."):
+        if nc[s - 2].kind == "name":
+            s -= 2
+            continue
+        if not _is(nc[s - 2], ")"):
+            break
+        depth = 0
+        j = s - 2
+        while j >= 0 and s - j <= _MAX_SERVICE_LOOKBACK:
+            if _is(nc[j], ")"):
+                depth += 1
+            elif _is(nc[j], "("):
+                depth -= 1
+                if depth == 0:
+                    break
+            j -= 1
+        if j < 1 or depth != 0 or nc[j - 1].kind != "name":
+            break
+        s = j - 1
+    while s >= 1 and _is(nc[s - 1], "("):
+        s -= 1
+    return s
+
+
 def knit_services(tokens: list[Token]) -> frozenset[str]:
     """Names assigned from a `CreateService` call; their `Client` tables are exposed to players."""
     nc = [t for t in tokens if t.kind != "comment"]
     names: set[str] = set()
     for i, tok in enumerate(nc):
-        if tok.kind != "name" or tok.value != "CreateService" or i + 1 >= len(nc):
+        if tok.kind != "name" or tok.value != "CreateService":
+            continue
+        if i >= 1 and _is(nc[i - 1], "function"):
+            return frozenset()  # the file defines its own CreateService; not Knit
+        if i + 1 >= len(nc):
             continue
         nxt = nc[i + 1]
         if not (nxt.kind == "string" or (nxt.kind == "op" and nxt.value in ("(", "{"))):
             continue
-        s = i
-        while s >= 2 and _is(nc[s - 1], ".") and nc[s - 2].kind == "name":
-            s -= 2
-        if s >= 2 and _is(nc[s - 1], "=") and nc[s - 2].kind == "name" and not (
-            s >= 3 and _is(nc[s - 3], ".")
-        ):
-            names.add(nc[s - 2].value)
+        s = _call_chain_start(nc, i)
+        if s < 2 or not _is(nc[s - 1], "="):
+            continue
+        # `local S: Knit.Service = ...` names S right after `local`, before the annotation.
+        name = nc[s - 2] if not (s >= 3 and _is(nc[s - 3], ".")) else None
+        for j in range(s - 2, max(-1, s - 2 - _MAX_SERVICE_LOOKBACK), -1):
+            if _is(nc[j], "local"):
+                name = nc[j + 1]
+                break
+            if nc[j].kind == "keyword" or (nc[j].kind == "op" and nc[j].value in ("=", ";", ")", ",")):
+                break
+        if name is not None and name.kind == "name":
+            names.add(name.value)
     return frozenset(names)
 
 
@@ -462,9 +514,12 @@ def find_handlers(
     shadowed: frozenset[str] | None = None
     services = knit_services(nc)
     knit = bool(services)
+    owner = ""
     for i, tok in enumerate(nc):
         spend()
         expression_start = _observe_scope(nc, i, scopes, expression_start)
+        if knit and _is(tok, "function") and i + 1 < len(nc) and nc[i + 1].kind == "name":
+            owner = nc[i + 1].value  # table of the most recent named function
         drop_self = False
         remote: str | None = None
         if knit and _is(tok, "function"):
@@ -476,7 +531,7 @@ def find_handlers(
             kind, arg, drop_self = "invoke", i, not colon
         elif (
             knit and tok.kind == "name" and tok.value == "Client"
-            and _knit_owner(nc, i, services)
+            and _knit_owner(nc, i, services, allow_self=owner in services)
             and i + 5 < len(nc) and _is(nc[i + 1], ".") and nc[i + 2].kind == "name"
             and nc[i + 2].value not in ("OnServerEvent", "OnServerInvoke")
             and _is(nc[i + 3], ":") and nc[i + 4].value in _CONNECT_METHODS and _is(nc[i + 5], "(")
@@ -523,7 +578,9 @@ def find_handlers(
             # `function Service.Client.Method(self, player, ...)` names the service table first.
             params = params[1:]
         # The outer function itself does not count toward the nested-block limit.
-        end_idx = match_block_end(tokens, orig[f], max_depth=_MAX_HANDLER_NESTING + 1)
+        end_idx = match_block_end(
+            tokens, orig[f], max_depth=_MAX_HANDLER_NESTING + 1, header_end=orig[header_end]
+        )
         if end_idx < 0:
             if warnings is not None:
                 warnings.append(

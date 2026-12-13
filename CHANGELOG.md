@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Knit services are scanned: for a service created with `CreateService` in the same file, `function Service.Client:Method(...)` methods, `Service.Client.Method = function(self, ...)` assignments and `Service.Client.Signal:Connect(...)` handlers are checked like direct remote bindings.
-- Fixed handlers with an optional return type (`): number?`) losing findings after their first `if` block.
+- Fixed handlers with an optional or generic return type (`): number?`, `): Array<number>`) losing findings after their first `if` block.
 - RG001 fix hints name the expected type when the parameter has a plain type annotation (for example `amount: number`) instead of the `"expected"` placeholder.
 - RG002 now says "Client value" until a `typeof` or `type` number check has run before the sink, including one written with the literal first (`"number" ~= typeof(x)`).
 - Added a pre-commit hook (`id: remoteguard`) that scans the repository when a commit touches Lua or Luau files.
