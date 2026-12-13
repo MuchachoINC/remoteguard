@@ -177,19 +177,34 @@ _TYPEOF_NAMES = frozenset({
 })
 
 
+def _generic_names(nc: list[Token], lt: int) -> set[str]:
+    """Names declared by the generic list opening at lt: those right after `<` or a top-level `,`."""
+    end = _skip_group(nc, lt, "<", ">")
+    return {
+        nc[i].value
+        for i in range(lt + 1, end)
+        if nc[i].kind == "name" and (_is(nc[i - 1], "<") or _is(nc[i - 1], ","))
+    }
+
+
 def _declared_types(nc: list[Token]) -> frozenset[str]:
     """Names the file can rebind as a type: `type Name = ...` and generic parameters `<T, U>`."""
     spend(len(nc))
     names: set[str] = set()
     for i in range(len(nc) - 2):
-        if nc[i].kind == "name" and nc[i].value == "type" and nc[i + 1].kind == "name" and (
-            _is(nc[i + 2], "=") or _is(nc[i + 2], "<")
-        ):
-            names.add(nc[i + 1].value)
-        if _is(nc[i], "<") and nc[i + 1].kind == "name" and (_is(nc[i + 2], ",") or _is(nc[i + 2], ">")
-                                                            or _is(nc[i + 2], "=") or _is(nc[i + 2], "...")):
-            end = _skip_group(nc, i, "<", ">")
-            names.update(tok.value for tok in nc[i + 1:end] if tok.kind == "name")
+        tok = nc[i]
+        if tok.kind == "name" and tok.value == "type" and nc[i + 1].kind == "name":
+            if _is(nc[i + 2], "="):
+                names.add(nc[i + 1].value)
+            elif _is(nc[i + 2], "<"):
+                names.add(nc[i + 1].value)
+                names |= _generic_names(nc, i + 2)
+        elif _is(tok, "function"):
+            p = i + 1
+            while p < len(nc) and (nc[p].kind == "name" or (nc[p].kind == "op" and nc[p].value in (".", ":"))):
+                p += 1
+            if p < len(nc) and _is(nc[p], "<"):
+                names |= _generic_names(nc, p)
     return frozenset(names)
 
 

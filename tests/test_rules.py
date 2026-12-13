@@ -4,9 +4,11 @@ from pathlib import Path
 
 import pytest
 
+from remoteguard.config import load_config
 from remoteguard.guards import is_guarded
 from remoteguard.handlers import find_handlers
 from remoteguard.rules import RULES, Finding, analyze
+from remoteguard.scan import scan_path
 from remoteguard.tokenizer import tokenize
 
 FIXTURES = Path(__file__).parent / "fixtures" / "rules"
@@ -205,6 +207,29 @@ def test_rg001_hint_survives_comparisons_elsewhere_in_the_file():
     )
     hint = next(f for f in run(src) if f.rule == "RG001").hint
     assert '~= "number"' in hint
+
+
+def test_rg001_hint_ignores_type_arguments_used_elsewhere():
+    src = (
+        "local items: List<number> = {}\n"
+        "R.OnServerEvent:Connect(function(player, value: number)\n"
+        "  store.Value = value\n"
+        "end)\n"
+    )
+    hint = next(f for f in run(src) if f.rule == "RG001").hint
+    assert '~= "number"' in hint
+
+
+def test_many_comparisons_do_not_use_up_the_analysis_budget(tmp_path):
+    src = "table.insert(flags, {score < cap, active})\n" * 900 + (
+        "R.OnServerEvent:Connect(function(player, value: number)\n"
+        "  store.Value = value\n"
+        "end)\n"
+    )
+    (tmp_path / "Flags.server.luau").write_text(src, encoding="utf-8")
+    result = scan_path(tmp_path, load_config(tmp_path))
+    assert not result.warnings
+    assert {f.rule for f in result.findings} >= {"RG001", "RG002", "RG005"}
 
 
 def test_a_file_cut_off_inside_an_annotated_header_does_not_crash():
