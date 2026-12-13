@@ -429,7 +429,7 @@ def _call_chain_start(nc: list[Token], i: int) -> int:
                 if depth == 0:
                     break
             j -= 1
-        if j < 1 or depth != 0 or nc[j - 1].kind != "name":
+        if j < 1 or depth != 0 or nc[j - 1].kind != "name" or nc[j - 1].value != "require":
             break
         s = j - 1
     while s >= 1 and _is(nc[s - 1], "("):
@@ -444,8 +444,6 @@ def knit_services(tokens: list[Token]) -> frozenset[str]:
     for i, tok in enumerate(nc):
         if tok.kind != "name" or tok.value != "CreateService":
             continue
-        if i >= 1 and _is(nc[i - 1], "function"):
-            return frozenset()  # the file defines its own CreateService; not Knit
         if i + 1 >= len(nc):
             continue
         nxt = nc[i + 1]
@@ -455,13 +453,16 @@ def knit_services(tokens: list[Token]) -> frozenset[str]:
         if s < 2 or not _is(nc[s - 1], "="):
             continue
         # `local S: Knit.Service = ...` names S right after `local`, before the annotation.
-        name = nc[s - 2] if not (s >= 3 and _is(nc[s - 3], ".")) else None
-        for j in range(s - 2, max(-1, s - 2 - _MAX_SERVICE_LOOKBACK), -1):
-            if _is(nc[j], "local"):
-                name = nc[j + 1]
-                break
-            if nc[j].kind == "keyword" or (nc[j].kind == "op" and nc[j].value in ("=", ";", ")", ",")):
-                break
+        name: Token | None = nc[s - 2]
+        if name.kind != "name" or (s >= 3 and nc[s - 3].kind == "op" and nc[s - 3].value in (".", ":")):
+            name = None
+            for j in range(s - 3, max(-1, s - 2 - _MAX_SERVICE_LOOKBACK), -1):
+                if _is(nc[j], "local"):
+                    if _is(nc[j + 2], ":"):
+                        name = nc[j + 1]
+                    break
+                if nc[j].kind == "keyword" or (nc[j].kind == "op" and nc[j].value in ("=", ";")):
+                    break
         if name is not None and name.kind == "name":
             names.add(name.value)
     return frozenset(names)
@@ -514,12 +515,9 @@ def find_handlers(
     shadowed: frozenset[str] | None = None
     services = knit_services(nc)
     knit = bool(services)
-    owner = ""
     for i, tok in enumerate(nc):
         spend()
         expression_start = _observe_scope(nc, i, scopes, expression_start)
-        if knit and _is(tok, "function") and i + 1 < len(nc) and nc[i + 1].kind == "name":
-            owner = nc[i + 1].value  # table of the most recent named function
         drop_self = False
         remote: str | None = None
         if knit and _is(tok, "function"):
@@ -531,7 +529,7 @@ def find_handlers(
             kind, arg, drop_self = "invoke", i, not colon
         elif (
             knit and tok.kind == "name" and tok.value == "Client"
-            and _knit_owner(nc, i, services, allow_self=owner in services)
+            and _knit_owner(nc, i, services)
             and i + 5 < len(nc) and _is(nc[i + 1], ".") and nc[i + 2].kind == "name"
             and nc[i + 2].value not in ("OnServerEvent", "OnServerInvoke")
             and _is(nc[i + 3], ":") and nc[i + 4].value in _CONNECT_METHODS and _is(nc[i + 5], "(")

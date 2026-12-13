@@ -379,19 +379,29 @@ def test_generic_return_type_does_not_cut_the_handler_body_short():
         assert any(t.value == "store" for t in handler.body), header
 
 
-def test_self_client_signal_counts_only_inside_the_service():
+def test_self_client_signal_is_found_in_any_method_shape():
+    connect = "  self.Client.Refund:Connect(function(player, value)\n    store.Value = value\n  end)\n"
+    for start in (
+        "function S:KnitStart()\n  local function helper()\n    return 1\n  end\n",
+        "S.KnitStart = function(self)\n",
+    ):
+        src = "local S = Knit.CreateService {}\n" + start + connect + "end\n"
+        (handler,) = _handlers(src)
+        assert handler.remote == "self.Client.Refund", start
+
+
+def test_knit_service_assigned_after_other_locals_keeps_its_own_name():
     src = (
-        "local S = Knit.CreateService {}\n"
-        "function Other:Start()\n"
-        "  self.Client.Changed:Connect(function(player, value)\n    store.Value = value\n  end)\n"
-        "end\n"
+        "local S\nlocal inventory\nS = Knit.CreateService {}\n"
+        "function S.Client:Buy(player, amount)\n  store.Value = amount\nend\n"
     )
-    assert _handlers(src) == []
+    (handler,) = _handlers(src)
+    assert handler.remote == "S.Client:Buy"
 
 
-def test_a_file_with_its_own_create_service_function_is_not_knit():
+def test_create_service_on_another_call_result_is_not_knit():
     src = (
-        "local function CreateService(t) return t end\nlocal S = CreateService({})\n"
+        "local S = getWidgetFactory().CreateService()\n"
         "function S.Client:Buy(player, amount)\n  store.Value = amount\nend\n"
     )
     assert _handlers(src) == []
