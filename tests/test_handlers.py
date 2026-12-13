@@ -361,6 +361,8 @@ def test_knit_service_names_survive_annotations_require_and_casts():
     for creation in (
         "local S: any = Knit.CreateService {}",
         "local S: Knit.Service = Knit.CreateService {}",
+        "local S: Base & Api = Knit.CreateService {}",
+        "local S: A | B = Knit.CreateService {}",
         "local S = require(Packages.Knit).CreateService {}",
         "local S = (Knit.CreateService({}) :: any)",
     ):

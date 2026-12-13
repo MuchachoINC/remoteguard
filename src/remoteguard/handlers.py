@@ -454,7 +454,9 @@ def knit_services(tokens: list[Token]) -> frozenset[str]:
             continue
         # `local S: Knit.Service = ...` names S right after `local`, before the annotation.
         name: Token | None = nc[s - 2]
-        if name.kind != "name" or (s >= 3 and nc[s - 3].kind == "op" and nc[s - 3].value in (".", ":")):
+        if name.kind != "name" or (
+            s >= 3 and nc[s - 3].kind == "op" and nc[s - 3].value in (".", ":", "&", "|")
+        ):
             name = None
             for j in range(s - 3, max(-1, s - 2 - _MAX_SERVICE_LOOKBACK), -1):
                 if _is(nc[j], "local"):
