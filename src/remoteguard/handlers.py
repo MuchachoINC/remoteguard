@@ -177,14 +177,31 @@ _TYPEOF_NAMES = frozenset({
 })
 
 
+_MAX_GENERIC_TOKENS = 256
+
+
 def _generic_names(nc: list[Token], lt: int) -> set[str]:
-    """Names declared by the generic list opening at lt: those right after `<` or a top-level `,`."""
-    end = _skip_group(nc, lt, "<", ">")
-    return {
-        nc[i].value
-        for i in range(lt + 1, end)
-        if nc[i].kind == "name" and (_is(nc[i - 1], "<") or _is(nc[i - 1], ","))
-    }
+    """Names declared by the generic list opening at lt: outer-level names after `<` or `,`.
+
+    The walk is bounded and stops at a keyword, so a `<` that is really a comparison
+    cannot make it run through the rest of the file.
+    """
+    names: set[str] = set()
+    depth = 0
+    for i in range(lt, min(len(nc), lt + _MAX_GENERIC_TOKENS)):
+        spend()
+        tok = nc[i]
+        if tok.kind == "keyword":
+            break
+        if tok.kind == "op" and tok.value in ("<", "(", "{", "["):
+            depth += 1
+        elif tok.kind == "op" and tok.value in (">", ")", "}", "]"):
+            depth -= 1
+            if depth <= 0:
+                break
+        elif depth == 1 and tok.kind == "name" and (_is(nc[i - 1], "<") or _is(nc[i - 1], ",")):
+            names.add(tok.value)
+    return names
 
 
 def _declared_types(nc: list[Token]) -> frozenset[str]:

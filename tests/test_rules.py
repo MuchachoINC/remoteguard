@@ -220,8 +220,23 @@ def test_rg001_hint_ignores_type_arguments_used_elsewhere():
     assert '~= "number"' in hint
 
 
-def test_many_comparisons_do_not_use_up_the_analysis_budget(tmp_path):
-    src = "table.insert(flags, {score < cap, active})\n" * 900 + (
+def test_rg001_hint_ignores_names_inside_a_generic_default():
+    src = (
+        "type Options<T = List<number>> = { value: T }\n"
+        "R.OnServerEvent:Connect(function(player, value: number)\n"
+        "  store.Value = value\n"
+        "end)\n"
+    )
+    hint = next(f for f in run(src) if f.rule == "RG001").hint
+    assert '~= "number"' in hint
+
+
+@pytest.mark.parametrize("line", [
+    "table.insert(flags, {score < cap, active})",
+    "type F<T = typeof(if version < 20 then a else b)> = T",
+])
+def test_many_comparisons_do_not_use_up_the_analysis_budget(tmp_path, line):
+    src = (line + "\n") * 900 + (
         "R.OnServerEvent:Connect(function(player, value: number)\n"
         "  store.Value = value\n"
         "end)\n"
