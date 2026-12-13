@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from time import perf_counter
 
@@ -315,7 +316,9 @@ def test_pre_commit_hook_runs_a_real_cli_command(tmp_path, capsys):
     assert fields["id"] == "remoteguard"
     assert fields["language"] == "python"
     assert fields["pass_filenames"] == "false"
-    assert fields["files"] == r"\.luau?$"
+    assert re.search(fields["files"], "src/Shop.server.LUAU")
+    assert re.search(fields["files"], "init.lua")
+    assert not re.search(fields["files"], "notes.luaux")
     prog, *command = fields["entry"].split()
     assert prog == "remoteguard"
     (tmp_path / "Shop.server.luau").write_text(
@@ -323,6 +326,6 @@ def test_pre_commit_hook_runs_a_real_cli_command(tmp_path, capsys):
         encoding="utf-8",
     )
     args = json.loads(fields["args"])
-    assert args == ["."]
-    assert main([*command, str(tmp_path)]) == 1
+    assert args == ["--strict", "."]
+    assert main([*command, *args[:-1], str(tmp_path)]) == 1
     assert "RG001" in capsys.readouterr().out

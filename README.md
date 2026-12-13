@@ -132,11 +132,13 @@ repos:
       - id: remoteguard
 ```
 
-When a commit touches a `.lua` or `.luau` file, the hook runs `remoteguard scan .` from the repository root and blocks the commit when a finding meets the threshold. It scans the whole tree, not just the staged files, so `remoteguard.toml` at the root applies as it does on the command line. Override `args` to scan a subfolder or apply a baseline:
+Adding the entry only configures the hook. Run `pre-commit install` once in each clone to activate it, and `pre-commit run remoteguard --all-files` to check that it works.
+
+When a commit touches a `.lua` or `.luau` file (any letter case), the hook runs `remoteguard scan --strict .` from the repository root. It blocks the commit when a finding meets the threshold or when an input could not be fully checked, the same as the GitHub Action. It scans the whole tree, not just the staged files, so `remoteguard.toml` at the root applies as it does on the command line. Override `args` to scan a subfolder, apply a baseline, or drop `--strict`:
 
 ```yaml
       - id: remoteguard
-        args: [src, --baseline, baseline.json]
+        args: [--strict, src, --baseline, baseline.json]
 ```
 
 ## GitHub Actions
