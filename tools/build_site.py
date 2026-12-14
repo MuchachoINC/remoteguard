@@ -24,6 +24,10 @@ def main(argv: list[str]) -> int:
         return 1
     out = Path(argv[2])
     if out.exists():
+        # Only replace a folder this script built before (it always writes .nojekyll).
+        if not (out / ".nojekyll").is_file():
+            print(f"{out} exists and was not built by this script; pick an empty path", file=sys.stderr)
+            return 1
         shutil.rmtree(out)
     shutil.copytree(ROOT / "web", out, ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copyfile(wheels[0], out / "remoteguard.whl")

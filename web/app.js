@@ -2,8 +2,9 @@
 
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
 const RULES = "https://github.com/MuchachoINC/remoteguard/blob/main/docs/rules.md#";
-const MAX_FILES = 2000;
-const MAX_BYTES = 1024 * 1024;
+const MAX_FILES = 5000;
+const SIZE_LIMIT = 5000000; // the CLI skips files of this size or more
+const SKIP_DIRS = new Set([".git", "node_modules", "packages", "devpackages", "_index"]);
 const SEVERITY = ["critical", "high", "medium", "low"];
 
 const $ = (id) => document.getElementById(id);
@@ -12,6 +13,7 @@ const statusLine = $("status");
 const results = $("results");
 const summary = $("summary");
 let runCheck = null;
+let latest = 0; // only the newest check may show its result
 
 function setStatus(text, error = false) {
   statusLine.textContent = text;
@@ -51,6 +53,11 @@ function findingNode(finding) {
 
 function render(data) {
   results.replaceChildren();
+  if (data.error) {
+    summary.textContent = "";
+    results.append(element("p", "message error", data.error));
+    return;
+  }
   const count = data.findings.length;
   summary.textContent =
     `${count} finding${count === 1 ? "" : "s"} in ${data.handlers} remote handler` +
@@ -61,13 +68,16 @@ function render(data) {
     results.append(list);
   }
   if (!count) {
+    const clean = data.handlers && !data.warnings.length;
     results.append(
       element(
         "p",
-        data.handlers ? "clean" : "empty",
-        data.handlers
+        clean ? "clean" : "empty",
+        clean
           ? "No findings. Every remote handler here passed the checks."
-          : "No remote handlers found. RemoteGuard looks for OnServerEvent, OnServerInvoke and Knit client methods in server scripts."
+          : data.handlers
+            ? "No findings in the files that were checked. Some files were skipped; see the list above."
+            : "No remote handlers found. RemoteGuard looks for OnServerEvent, OnServerInvoke and Knit client methods in server scripts."
       )
     );
     return;
@@ -85,27 +95,42 @@ function render(data) {
   }
 }
 
-function check(files, label) {
-  if (!runCheck) return;
+function showError(text) {
+  results.replaceChildren(element("p", "empty", "No results. Fix the problem above and check again."));
+  summary.textContent = "";
+  setStatus(text, true);
+}
+
+function check(files, label, skipped = [], run = ++latest) {
+  if (!runCheck || run !== latest) return;
   try {
     const started = performance.now();
-    const data = JSON.parse(runCheck(files));
+    const data = JSON.parse(runCheck(files, skipped));
     render(data);
-    setStatus(`Checked ${label} in ${Math.max(1, Math.round(performance.now() - started))} ms.`);
+    setStatus(
+      data.error
+        ? "The folder's remoteguard.toml could not be used."
+        : `Checked ${label} in ${Math.max(1, Math.round(performance.now() - started))} ms.`,
+      Boolean(data.error)
+    );
   } catch (error) {
-    setStatus("The check failed: " + String(error.message || error).split("\n").pop(), true);
+    const lines = String((error && error.message) || error).trim().split("\n");
+    showError("The check failed: " + (lines.pop() || "unknown error"));
   }
 }
+
+const encoder = new TextEncoder();
 
 $("check").addEventListener("click", () => {
   if (!source.value.trim()) {
     setStatus("Paste a server script first, or load the example game.");
     return;
   }
-  check({ "Script.server.luau": source.value }, "the script");
+  check({ "Script.server.luau": encoder.encode(source.value) }, "the script");
 });
 
 $("example").addEventListener("click", async () => {
+  const run = ++latest;
   try {
     const response = await fetch("example.json");
     if (!response.ok) throw new Error("example not found");
@@ -113,32 +138,55 @@ $("example").addEventListener("click", async () => {
     source.value = Object.entries(files)
       .map(([name, text]) => `-- ${name}\n${text}`)
       .join("\n");
-    check(files, "the example game");
+    const bytes = {};
+    for (const [name, text] of Object.entries(files)) bytes[name] = encoder.encode(text);
+    check(bytes, "the example game", [], run);
   } catch (error) {
-    setStatus("Could not load the example game.", true);
+    if (run === latest) showError("Could not load the example game.");
   }
 });
 
 $("folder").addEventListener("change", async (event) => {
-  const picked = [...event.target.files].filter((file) => /\.luau?$/i.test(file.name));
+  const run = ++latest;
+  const chosen = [...event.target.files];
   event.target.value = "";
-  if (!picked.length) {
-    setStatus("That folder has no .lua or .luau files.");
+  const skipped = [];
+  const wanted = [];
+  for (const file of chosen) {
+    const path = (file.webkitRelativePath || file.name).split("/").slice(1).join("/") || file.name;
+    const parts = path.split("/");
+    if (path === "remoteguard.toml") {
+      wanted.push([path, file]);
+    } else if (/\.luau?$/i.test(file.name) && !parts.slice(0, -1).some((part) => SKIP_DIRS.has(part.toLowerCase()))) {
+      wanted.push([path, file]);
+    }
+  }
+  if (!wanted.some(([path]) => path !== "remoteguard.toml")) {
+    showError("That folder has no .lua or .luau files outside Packages and similar folders.");
     return;
   }
+  setStatus(`Reading ${wanted.length} files…`);
   const files = {};
-  let skipped = 0;
-  for (const file of picked.slice(0, MAX_FILES)) {
-    if (file.size > MAX_BYTES) {
-      skipped += 1;
-      continue;
+  try {
+    for (const [index, [path, file]] of wanted.entries()) {
+      if (index >= MAX_FILES) {
+        skipped.push(`${wanted.length - MAX_FILES} more files: skipped because the page reads at most ${MAX_FILES.toLocaleString()} files; use the command line for the rest`);
+        break;
+      }
+      if (file.size >= SIZE_LIMIT) {
+        skipped.push(`${path}: skipped because its size meets or exceeds ${SIZE_LIMIT.toLocaleString()} bytes`);
+        continue;
+      }
+      files[path] = new Uint8Array(await file.arrayBuffer());
+      if (run !== latest) return; // a newer check started while this folder was loading
     }
-    const path = (file.webkitRelativePath || file.name).split("/").slice(1).join("/") || file.name;
-    files[path] = await file.text();
+  } catch (error) {
+    if (run === latest) showError("Some files in that folder could not be read. Pick it again.");
+    return;
   }
-  skipped += Math.max(0, picked.length - MAX_FILES);
   source.value = "";
-  check(files, `${Object.keys(files).length} files` + (skipped ? ` (${skipped} skipped as too large or over the limit)` : ""));
+  const count = Object.keys(files).filter((path) => path !== "remoteguard.toml").length;
+  check(files, `${count} file${count === 1 ? "" : "s"}`, skipped, run);
 });
 
 async function start() {
@@ -151,7 +199,16 @@ async function start() {
     pyodide.unpackArchive(wheel, "wheel");
     pyodide.runPython(glue);
     const pyCheck = pyodide.globals.get("check");
-    runCheck = (files) => pyCheck(pyodide.toPy(files));
+    runCheck = (files, skipped) => {
+      const pyFiles = pyodide.toPy(files);
+      const pySkipped = pyodide.toPy(skipped);
+      try {
+        return pyCheck(pyFiles, pySkipped);
+      } finally {
+        pyFiles.destroy();
+        pySkipped.destroy();
+      }
+    };
     $("version").textContent = pyodide.runPython("__version__");
     for (const id of ["check", "example", "folder"]) $(id).disabled = false;
     $("folder-label").removeAttribute("aria-disabled");

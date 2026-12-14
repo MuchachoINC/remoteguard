@@ -100,6 +100,9 @@ textarea:focus-visible, button:focus-visible, .filebtn:focus-within, a:focus-vis
 }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 button, .filebtn {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
   font: 500 14px var(--sans);
   padding: 8px 14px;
   border: 1px solid var(--line);
@@ -112,7 +115,7 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 button:disabled, .filebtn[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 .filebtn input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .status { margin: 10px 0 0; font-size: 13px; color: var(--muted); min-height: 1.5em; }
-.status.error { color: var(--high); }
+.status.error, .message.error { color: var(--high); }
 .results { display: grid; gap: 14px; }
 .empty { margin: 0; color: var(--muted); }
 .clean { margin: 0; color: var(--low); font-weight: 500; }
