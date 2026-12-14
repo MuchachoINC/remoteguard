@@ -243,39 +243,11 @@ def inline_bound(nc: list[Token], u: int) -> bool:
     return False
 
 
-def _lookup_guard(nc: list[Token], p: str, u: int) -> bool:
-    """`local item = ITEMS[p]` then `if not item then return end`: p must be a known key."""
-    for k in range(u):
-        if not (
-            is_op(nc[k], "local") and k + 6 < u and nc[k + 1].kind == "name" and is_op(nc[k + 2], "=")
-            and nc[k + 3].kind == "name" and is_op(nc[k + 4], "[") and nc[k + 5].value == p
-            and nc[k + 5].kind == "name" and is_op(nc[k + 6], "]")
-            and not is_op(at(nc, k + 7), ".", ":", "[", "(")
-        ):
-            continue
-        item = nc[k + 1].value
-        spend(u - k)
-        for i in range(k + 7, u):
-            if not stmt_if(nc, i):
-                continue
-            cond_end = next((j for j in range(i + 1, u) if is_op(nc[j], "then")), None)
-            if cond_end is None:
-                break
-            cond = [t.value for t in nc[i + 1 : cond_end]]
-            if cond in (["not", item], [item, "==", "nil"]):
-                end = match_block_end(nc, i)
-                if end < u and _has_exit(nc, cond_end + 1, end) and not _assigns(nc, k + 7, u, p):
-                    return True
-            break  # only the statement right after the lookup counts
-    return False
-
-
 def check(nc: list[Token], p: str, u: int, kind: str) -> bool:
     """Guard check on a comment-free token list."""
     spend(4 * u)
     return (
-        (kind == "type" and _lookup_guard(nc, p, u))
-        or _helper_guard(nc, p, u)
+        _helper_guard(nc, p, u)
         or _assert_guard(nc, p, u, kind)
         or _if_guard(nc, p, u, kind)
         or _reassign_guard(nc, p, u, kind)

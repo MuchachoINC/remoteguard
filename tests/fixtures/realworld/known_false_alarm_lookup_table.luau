@@ -1,5 +1,5 @@
--- expect: none
--- The item name is looked up in a fixed server table and rejected when it is not there.
+-- expect: RG001@10:high
+-- KNOWN FALSE ALARM: the item name is checked against a fixed table, but RemoteGuard does not yet trust table lookups.
 local ITEMS = { Speed = { cost = 10 }, Jump = { cost = 20 } }
 
 BuyRemote.OnServerInvoke = function(player, itemId)

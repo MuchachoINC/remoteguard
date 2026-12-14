@@ -68,8 +68,9 @@ def test_nested_instance_new_calls_stay_within_the_work_limit():
     from remoteguard.config import Config
     from remoteguard.scan import scan_path
 
-    nested = "Instance.new(" * 600 + "amount" + ")" * 600
-    src = "R.OnServerEvent:Connect(function(player, amount)\n  local x = " + nested + "\nend)\n"
+    # The client value sits in every call's argument list, which once took minutes.
+    nested = "Instance.new('P', x, " * 600 + "1" + ")" * 600
+    src = "R.OnServerEvent:Connect(function(player, x)\n  local a = " + nested + "\nend)\n"
     import tempfile
 
     with tempfile.TemporaryDirectory() as folder:

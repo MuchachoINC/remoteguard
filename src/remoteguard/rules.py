@@ -33,7 +33,6 @@ _INSTANCE_MEMBERS = frozenset({
     "GetChildren", "GetDescendants", "SetAttribute", "ClearAllChildren", "TakeDamage",
     "MoveTo", "PivotTo", "GetPivot", "Equip", "Unequip", "Activate"})
 _INSTANCE_READS = frozenset({"GetAttribute", "GetAttributes", "HasTag", "GetTags"})
-_INSTANCE_CHECKS = frozenset({"IsA", "IsDescendantOf", "IsAncestorOf"})
 _SINK_METHODS = frozenset({"TakeDamage", "SetAsync", "UpdateAsync", "IncrementAsync"})
 _SINK_FIELDS = frozenset({"Health", "Value", "MaxHealth", "WalkSpeed", "JumpPower"})
 _MONEY_SUBSTR = ("cash", "coin", "gold", "money", "currency", "points", "balance")
@@ -146,16 +145,17 @@ def _unknown_callee(ctx: _Ctx, u: int) -> str | None:
 # --- RG003 / RG001 -------------------------------------------------------------------
 
 def _instance_checked_later(nc: list[Token], p: str, u: int) -> bool:
-    """An `IsA`/`IsDescendantOf` style check on p follows, so reading p first is only a read."""
-    for k in uses(nc, p, u + 1):
-        nxt = at(nc, k + 2)
-        if is_op(at(nc, k + 1), ":") and nxt is not None and nxt.value in _INSTANCE_CHECKS:
-            return True
-    return False
+    """A later use of p sits behind a rejecting class or ownership check that comes after nc[u].
+
+    For example `if not p:IsA("Model") then return end` further down: the early read only
+    looked, and anything the handler does with p afterwards is checked.
+    """
+    return any(check(nc, p, k, "instance") for k in uses(nc, p, u + 1))
 
 
 def _rg003(ctx: _Ctx, p: str) -> bool:
     nc = ctx.nc
+    weak: tuple[int, str] | None = None  # first medium finding, kept in case no high one follows
     for u in uses(nc, p):
         nxt = at(nc, u + 2)
         member = is_op(at(nc, u + 1), ".", ":") and nxt is not None and nxt.value in _INSTANCE_MEMBERS
@@ -168,19 +168,24 @@ def _rg003(ctx: _Ctx, p: str) -> bool:
         if member:
             ctx.add("RG003", nc[u].line, f"Client-supplied '{p}' is used as an Instance without an ownership or class check.",
                     f"Check {p}:IsA(...) and {p}:IsDescendantOf(...) before using it.")
-        elif read:
-            ctx.add("RG003", nc[u].line, f"Client-supplied '{p}' is read with {nxt.value}() without an ownership or class check, so the client chooses which object's data the server trusts.",
-                    f"Check {p}:IsA(...) and {p}:IsDescendantOf(...) before trusting what it reports.", "medium")
-        else:
-            ctx.add("RG003", nc[u].line, f"Client-supplied '{p}' is the parent of a new Instance without an ownership or class check, so the client chooses where it goes.",
-                    f"Check {p}:IsA(...) and {p}:IsDescendantOf(...) before parenting to it.", "medium")
-        return True
-    return False
+            return True
+        if weak is None:
+            weak = (u, "read" if read else "parent")
+    if weak is None:
+        return False
+    u, what = weak
+    if what == "read":
+        ctx.add("RG003", nc[u].line, f"Client-supplied '{p}' is read with {nc[u + 2].value}() without an ownership or class check, so the client chooses which object's data the server trusts.",
+                f"Check {p}:IsA(...) and {p}:IsDescendantOf(...) before trusting what it reports.", "medium")
+    else:
+        ctx.add("RG003", nc[u].line, f"Client-supplied '{p}' is the parent of a new Instance without an ownership or class check, so the client chooses where it goes.",
+                f"Check {p}:IsA(...) and {p}:IsDescendantOf(...) before parenting to it.", "medium")
+    return True
 
 
 def _new_instance_parent(nc: list[Token], u: int) -> bool:
     """nc[u] is the whole second argument of `Instance.new(class, parent)`."""
-    if not (is_op(at(nc, u - 1), ",") and is_op(at(nc, u + 1), ")")):
+    if not (is_op(at(nc, u - 1), ",") and is_op(at(nc, u + 1), ")", "::")):
         return False
     k = next(enclosing_parens(nc, u), None)
     return k is not None and callee(nc, k) == "Instance.new" and _arg_index_in(nc, k, u) == 1

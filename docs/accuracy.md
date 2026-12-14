@@ -24,21 +24,21 @@ Four more projects (paint-or-hide, speakup, slime-defense, Kampfkarren/Roblox) b
 | | Before | After |
 | --- | ---: | ---: |
 | Remote handlers found | 114 | 115 |
-| High or critical findings | 7 | 4 |
-| Of those, false alarms we know of | 3 | 0 |
+| High or critical findings | 7 | 5 |
+| Of those, false alarms we know of | 3 | 1 |
 | Known missed handlers | 1 | 0 |
 
 Fixed false alarms:
 
 - `Instance.new("Attachment", part)` was reported as client data choosing what code runs (RG004). Only the class name argument counts now.
 - `if blocking then` on a client toggle was reported as an unchecked use (RG001). A plain truthiness test no longer counts as a use.
-- Reading `GetAttribute` after a `typeof` check, with the `IsA` check right after it, was reported as an unchecked Instance (RG003). A read followed by a class check no longer counts. A read with no class check at all is still reported, at medium, because the server would be trusting data on an object the client picked. A client-chosen parent for `Instance.new` is reported the same way.
+- Reading `GetAttribute` after a `typeof` check, with a rejecting `IsA` check later in the handler, was reported as an unchecked Instance (RG003). A read followed by a check such as `if not prop:IsA("Model") then return end` no longer counts. A read with no class check at all is still reported, at medium, because the server would be trusting data on an object the client picked. A client-chosen parent for `Instance.new` is reported the same way.
 
 Fixed miss:
 
-- `remote.OnServerInvoke = Shop.processPurchase`, with `function Shop.processPurchase` defined further down the file, was not seen as a handler. It is now, when the table and the function are each defined once in the file. That handler looks the item name up in a fixed table and returns when it is missing, which now counts as a check, so it gets no finding.
+- `remote.OnServerInvoke = Shop.processPurchase`, with `function Shop.processPurchase` defined further down the file, was not seen as a handler. It is now, when the table and the function are each defined once in the file.
 
-The four high findings left are real: a client can destroy any instance it names, place an explosion anywhere, send a value that breaks a length check, and pass an unchecked payload into item code.
+Of the five high findings left, four are real: a client can destroy any instance it names, place an explosion anywhere, send a value that breaks a length check, and pass an unchecked payload into item code. The fifth is the shop handler above: it looks the item name up in a fixed table and returns when it is missing, which is a real check that RemoteGuard does not recognize yet. Trusting table lookups safely needs more care (the table must be a fixed local table with no fallback), so it is left for a later release and kept as a known false alarm in the tests.
 
 ## Known false alarms at low severity
 
