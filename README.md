@@ -143,7 +143,7 @@ When a commit touches a `.lua` or `.luau` file (any letter case), the hook runs 
 
 ## GitHub Actions
 
-Pin the action to a release commit and give the exact package version and the SHA-256 of its PyPI wheel. The values below are for v0.1.0. The action scans within the checkout and uses strict mode.
+Pin the action to a release commit and give the exact package version and the SHA-256 of its PyPI wheel. The values below are for v0.2.0. The action scans within the checkout and uses strict mode.
 
 ```yaml
 name: RemoteGuard
@@ -159,10 +159,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: MuchachoINC/remoteguard@201f7255cbdb0e0b5378aa999c8eeec75650b972 # v0.1.0
+      - uses: MuchachoINC/remoteguard@f5d272fb9da9121bb2f6332d13611125ce28a0c0 # v0.2.0
         with:
-          version: "0.1.0"
-          wheel-sha256: 1c893e623d696a7576bfff0542b21c6cd9da7736d849128bf7efdd070daff8dd
+          version: "0.2.0"
+          wheel-sha256: 90e451b34a1256082993f854127e16718a85c32d25b11be061f24313f29f056a
           path: "./src"
           fail-on: "high"
 ```
