@@ -150,6 +150,70 @@ REPORTED = {
             return total
         end
         """,
+    "multi_target_reassign_after_chain": """\
+        r.OnServerInvoke = function(player, v, w)
+            if typeof(v) == "number" then
+                print("ok")
+            else
+                return
+            end
+            local label = ""
+            label, v = "x", w
+            return v + 1
+        end
+        """,
+    "indexed_target_reassign": """\
+        r.OnServerInvoke = function(player, v, w)
+            if typeof(v) == "number" then
+                print("ok")
+            else
+                return
+            end
+            previous[player], v = 0, previous[player]
+            return v + 1
+        end
+        """,
+    "loop_header_with_callback": """\
+        r.OnServerInvoke = function(player, v, w)
+            if typeof(v) == "number" then
+                print("ok")
+            else
+                return
+            end
+            local total = 0
+            for _, item in ipairs(sorted(function(a, b)
+                return a.Name < b.Name
+            end)) do
+                total += v
+                v = item:GetAttribute("Amount")
+            end
+            return total
+        end
+        """,
+    "deferred_use_before_reassign": """\
+        r.OnServerInvoke = function(player, v, w)
+            if typeof(v) == "number" then
+                print("ok")
+            else
+                return
+            end
+            task.defer(function()
+                print(v + 1)
+            end)
+            v = w
+        end
+        """,
+    "same_line_multi_target": """\
+        r.OnServerInvoke = function(player, v, w)
+            if typeof(v) == "number" then
+                print("ok")
+            else
+                return
+            end
+            local label = "" label, v = "Selected", w
+            return v + 1
+        end
+        """,
 }
 
 
@@ -262,18 +326,6 @@ CLEAN = {
             end
         end
         """,
-    "multi_target_reassign_after_chain": """\
-        r.OnServerInvoke = function(player, v, w)
-            if typeof(v) == "number" then
-                print("ok")
-            else
-                return
-            end
-            local label
-            label, v = "x", w
-            return v + 1
-        end
-        """,
     "loop_without_reassign": """\
         r.OnServerInvoke = function(player, v, w)
             if typeof(v) == "number" then
@@ -319,3 +371,22 @@ def test_many_uses_in_then_part_stay_cheap():
         "    else\n        return\n    end\nend\n"
     )
     assert rg001(src) == []
+
+
+def test_many_uses_in_elseif_keep_second_handler():
+    src = (
+        "r.OnServerInvoke = function(player, v)\n"
+        "    local kind = typeof(v)\n"
+        '    if typeof(v) == "string" then\n'
+        "        return #v\n"
+        '    elseif kind == "number" then\n'
+        "        local total = 0\n"
+        + "        total += v\n" * 525
+        + "        return total\n"
+        "    end\n"
+        "end\n"
+        "s.OnServerInvoke = function(player, v)\n"
+        "    return v + 1\n"
+        "end\n"
+    )
+    assert rg001(src)

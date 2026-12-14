@@ -344,70 +344,43 @@ def _cover_limit(nc: list[Token], p: str, i: int, end: int) -> int:
     """How far past the `if` (closing at nc[end]) a chain's check of p can hold.
 
     It stops where an enclosing block or branch closes (the `if` sat in a loop, function
-    or branch that later code is outside of), and where p is assigned again. An assignment
-    inside a loop that starts after the `if` stops it at that loop's start, since the loop's
-    next pass runs with the new value.
+    or branch that later code is outside of). A chain whose value p is assigned anywhere
+    from the `if` on never holds (-1): tracking where a new value counts (loops, callbacks,
+    several statements on a line) is left to the earlier answer.
     """
-    spend(max(0, len(nc) - end) + max(0, end - i))
-    if _reassigned(nc, p, i, end):
-        return end
-    stack: list[int] = []  # per open block: start index of the loop it is, or -1
-    pending = -1  # a `while`/`for` waiting for its `do`
+    spend(len(nc) - i)
+    if _assigned_after(nc, p, i):
+        return -1
+    depth = 0
     for x in range(end + 1, len(nc)):
         tok = nc[x]
         if tok.kind == "keyword":
-            if tok.value in ("while", "for"):
-                pending = x
-            elif tok.value in _OPENERS and (tok.value != "if" or stmt_if(nc, x)):
-                if tok.value == "repeat":
-                    stack.append(x)
-                elif tok.value == "do" and pending >= 0:
-                    stack.append(pending)
-                else:
-                    stack.append(-1)
-                pending = -1
+            if tok.value in _OPENERS and (tok.value != "if" or stmt_if(nc, x)):
+                depth += 1
             elif tok.value in ("end", "until"):
-                if not stack:
+                depth -= 1
+                if depth < 0:
                     return x
-                stack.pop()
-            elif not stack and tok.value in ("else", "elseif"):
+            elif depth == 0 and tok.value in ("else", "elseif"):
                 return x
-        elif _reassigned(nc, p, x, x + 1):
-            loops = [s for s in stack if s >= 0]
-            return loops[0] if loops else x
     return len(nc)
 
 
-_ASSIGN_OPS = ("=", "+=", "-=", "*=", "/=", "..=")
+_ASSIGN_OPS = ("=", "+=", "-=", "*=", "/=", "..=", "%=", "^=", "//=")
 
 
-def _reassigned(nc: list[Token], p: str, a: int, b: int) -> bool:
-    return any(_assign_target(nc, p, x) for x in range(a, b))
-
-
-def _assign_target(nc: list[Token], p: str, x: int) -> bool:
-    """nc[x] is p as a target of an assignment: `p = ...`, `p += ...` or `a.b, p = ...`."""
-    if nc[x].value != p or nc[x].kind != "name" or is_op(at(nc, x - 1), ".", ":"):
-        return False
-    start = x  # walk back over `name.name, ` targets
-    while is_op(at(nc, start - 1), ","):
-        k = start - 2
-        if at(nc, k) is None or nc[k].kind != "name":
-            return False
-        while is_op(at(nc, k - 1), ".") and at(nc, k - 2) is not None and nc[k - 2].kind == "name":
-            k -= 2
-        start = k
-    j = x + 1  # and forward over `, name.name`
-    while is_op(at(nc, j), ","):
-        if at(nc, j + 1) is None or nc[j + 1].kind != "name":
-            return False
-        j += 2
-        while is_op(at(nc, j), ".") and at(nc, j + 1) is not None and nc[j + 1].kind == "name":
-            j += 2
-    single = start == x and j == x + 1
-    if not (is_op(at(nc, j), "=") or (single and is_op(at(nc, j), *_ASSIGN_OPS))):
-        return False
-    return stmt_start(nc, start)
+def _assigned_after(nc: list[Token], p: str, i: int) -> bool:
+    """Loosely: p appears left of an assignment token on the same line, anywhere from nc[i] on."""
+    for x in range(i, len(nc)):
+        tok = nc[x]
+        if tok.value != p or tok.kind != "name" or is_op(at(nc, x - 1), ".", ":"):
+            continue
+        y = x + 1
+        while y < len(nc) and nc[y].line == tok.line:
+            if is_op(nc[y], *_ASSIGN_OPS):
+                return True
+            y += 1
+    return False
 
 
 def _plain_chain_guards(nc: list[Token], p: str, u: int, i: int, then: int) -> bool:
@@ -473,9 +446,9 @@ def _outside_positive_part(nc: list[Token], p: str, u: int, i: int, then: int, e
                 for e0, e1, _, _ in parts[1 : n + 1] for x in range(e0, e1)
             ):
                 return False
-            return not _only_logged(nc, u) and not any(
-                not i < x < then and x < u for x in _typeof_calls(nc, p)
-            )  # p logged, or its type read elsewhere (`local kind = typeof(p)`): keep the earlier answer
+            if any(not i < x < then and x < u for x in _typeof_calls(nc, p)):
+                return False  # p's type also read elsewhere (`local kind = typeof(p)`): keep the earlier answer
+            return not _only_logged(nc, u)  # only logged: keep the earlier answer
     return False
 
 
