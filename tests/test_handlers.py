@@ -234,3 +234,176 @@ def test_named_handler_depth_limit_keeps_the_boundary():
             + "remote.OnServerInvoke = callback\n"
         )
         assert len(find(src)) == expected_handlers
+
+
+KNIT_SERVICE = (
+    'local Knit = require(game:GetService("ReplicatedStorage").Packages.Knit)\n'
+    "local ShopService = Knit.CreateService {\n"
+    '  Name = "ShopService",\n'
+    "  Client = { Refund = Knit.CreateSignal() },\n"
+    "}\n"
+    "function ShopService.Client:Buy(player, itemId, amount)\n"
+    "  player.leaderstats.Coins.Value -= amount\n"
+    "end\n"
+    "function ShopService.Client.Gift(self, player, amount: number)\n"
+    "  player.leaderstats.Coins.Value += amount\n"
+    "end\n"
+    "function ShopService:AddCoins(player, amount)\n"
+    "  player.leaderstats.Coins.Value += amount\n"
+    "end\n"
+    "function ShopService:KnitStart()\n"
+    "  self.Client.Refund:Connect(function(player, orderId)\n"
+    "    self.Orders[orderId] = nil\n"
+    "  end)\n"
+    "end\n"
+    "return ShopService\n"
+)
+
+
+def _handlers(src: str):
+    from remoteguard.handlers import find_handlers
+    from remoteguard.tokenizer import tokenize
+
+    return find_handlers(tokenize(src), "ShopService.luau")
+
+
+def test_knit_client_methods_and_signals_are_handlers():
+    found = {h.remote: h for h in _handlers(KNIT_SERVICE)}
+    assert set(found) == {"ShopService.Client:Buy", "ShopService.Client.Gift", "self.Client.Refund"}
+    assert found["ShopService.Client:Buy"].params == ["player", "itemId", "amount"]
+    assert found["ShopService.Client:Buy"].kind == "invoke"
+    # The dot form names the service table first; the player comes second.
+    assert found["ShopService.Client.Gift"].params == ["player", "amount"]
+    assert found["ShopService.Client.Gift"].types == {"amount": "number"}
+    assert found["self.Client.Refund"].params == ["player", "orderId"]
+    assert found["self.Client.Refund"].kind == "event"
+
+
+def test_client_tables_are_ignored_without_a_knit_service():
+    src = KNIT_SERVICE.replace("Knit.CreateService {", "{").replace("Knit.CreateSignal()", "Signal.new()")
+    assert _handlers(src) == []
+
+
+def test_knit_method_shapes_that_are_not_client_methods():
+    for definition in (
+        "function Client:Buy(player, amount)",
+        "function ShopService.Client.Helpers.Buy(self, player, amount)",
+        "function ShopService:Client(player, amount)",
+        "function Other.Client:Buy(player, amount)",
+    ):
+        src = "local ShopService = Knit.CreateService {}\n" + definition + "\n  store.Value = amount\nend\n"
+        assert _handlers(src) == [], definition
+
+
+def test_knit_dot_method_without_parameters_is_still_a_handler():
+    src = "local S = Knit.CreateService {}\nfunction S.Client.Ping()\n  return 1\nend\n"
+    (handler,) = _handlers(src)
+    assert handler.remote == "S.Client.Ping" and handler.params == []
+
+
+def test_knit_assigned_client_function_is_a_handler():
+    src = (
+        "local S = Knit.CreateService({ Name = 'S' })\n"
+        "S.Client.Buy = function(self, player, amount)\n  store.Value = amount\nend\n"
+    )
+    (handler,) = _handlers(src)
+    assert (handler.remote, handler.kind, handler.params) == ("S.Client.Buy", "invoke", ["player", "amount"])
+
+
+def test_knit_matching_needs_a_service_made_by_a_create_service_call():
+    # A local signal object or a home-made CreateService must not be read as Knit.
+    local_signal = (
+        "local S = Knit.CreateService {}\n"
+        "Session.Client.Changed:Connect(function(player, value)\n  store.Value = value\nend)\n"
+    )
+    assert _handlers(local_signal) == []
+    own_factory = (
+        "local function CreateService() end\nlocal S = {}\n"
+        "function S.Client:Buy(player, amount)\n  store.Value = amount\nend\n"
+    )
+    assert _handlers(own_factory) == []
+
+
+def test_direct_remote_under_a_client_table_is_counted_once_in_a_knit_file():
+    src = (
+        "local S = Knit.CreateService {}\n"
+        "S.Client.OnServerEvent:Connect(function(player, amount)\n  store.Value = amount\nend)\n"
+    )
+    assert len(_handlers(src)) == 1
+
+
+def test_optional_return_type_does_not_cut_the_handler_body_short():
+    for header in (
+        "local S = Knit.CreateService {}\nfunction S.Client:Buy(player, amount): number?",
+        "R.OnServerInvoke = function(player, amount): number?",
+    ):
+        src = header + "\n  if amount then\n    print(1)\n  end\n  store.Value = amount\nend\n"
+        (handler,) = _handlers(src)
+        assert any(t.value == "store" for t in handler.body), header
+
+
+def test_knit_services_are_scanned_end_to_end(tmp_path):
+    from remoteguard.config import load_config
+    from remoteguard.scan import scan_path
+
+    (tmp_path / "ShopService.luau").write_text(KNIT_SERVICE, encoding="utf-8")
+    result = scan_path(tmp_path, load_config(tmp_path))
+    assert result.handlers == 3
+    by_remote = {(f.remote, f.rule) for f in result.findings}
+    assert ("ShopService.Client:Buy", "RG001") in by_remote
+    assert ("ShopService.Client:Buy", "RG002") in by_remote
+    assert ("ShopService.Client.Gift", "RG002") in by_remote
+    assert ("self.Client.Refund", "RG005") in by_remote
+    assert not any(remote.startswith("ShopService:AddCoins") for remote, _ in by_remote)
+
+
+def test_knit_service_names_survive_annotations_require_and_casts():
+    for creation in (
+        "local S: any = Knit.CreateService {}",
+        "local S: Knit.Service = Knit.CreateService {}",
+        "local S: Base & Api = Knit.CreateService {}",
+        "local S: A | B = Knit.CreateService {}",
+        "local S = require(Packages.Knit).CreateService {}",
+        "local S = (Knit.CreateService({}) :: any)",
+    ):
+        src = creation + "\nfunction S.Client:Buy(player, amount)\n  store.Value = amount\nend\n"
+        (handler,) = _handlers(src)
+        assert handler.remote == "S.Client:Buy", creation
+
+
+def test_generic_return_type_does_not_cut_the_handler_body_short():
+    for header in (
+        "local S = Knit.CreateService {}\nfunction S.Client:Buy(player, amount): Result<number?>",
+        "R.OnServerInvoke = function(player, amount): Array<number>",
+    ):
+        src = header + "\n  if amount then\n    print(1)\n  end\n  store.Value = amount\nend\n"
+        (handler,) = _handlers(src)
+        assert any(t.value == "store" for t in handler.body), header
+
+
+def test_self_client_signal_is_found_in_any_method_shape():
+    connect = "  self.Client.Refund:Connect(function(player, value)\n    store.Value = value\n  end)\n"
+    for start in (
+        "function S:KnitStart()\n  local function helper()\n    return 1\n  end\n",
+        "S.KnitStart = function(self)\n",
+    ):
+        src = "local S = Knit.CreateService {}\n" + start + connect + "end\n"
+        (handler,) = _handlers(src)
+        assert handler.remote == "self.Client.Refund", start
+
+
+def test_knit_service_assigned_after_other_locals_keeps_its_own_name():
+    src = (
+        "local S\nlocal inventory\nS = Knit.CreateService {}\n"
+        "function S.Client:Buy(player, amount)\n  store.Value = amount\nend\n"
+    )
+    (handler,) = _handlers(src)
+    assert handler.remote == "S.Client:Buy"
+
+
+def test_create_service_on_another_call_result_is_not_knit():
+    src = (
+        "local S = getWidgetFactory().CreateService()\n"
+        "function S.Client:Buy(player, amount)\n  store.Value = amount\nend\n"
+    )
+    assert _handlers(src) == []
