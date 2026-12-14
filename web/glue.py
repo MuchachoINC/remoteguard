@@ -46,7 +46,7 @@ def check(files: dict[str, bytes], skipped: list[str] | None = None) -> str:
         try:
             config = load_config(root)
         except ValueError as exc:
-            message = str(exc).replace(str(root / _CONFIG) + ": ", "")
+            message = str(exc).replace(str(root / _CONFIG) + ": ", "").replace(str(root), ".")
             return json.dumps({"error": f"{_CONFIG}: {message}", "version": __version__})
         result = scan_path(root, config)
     data = json.loads(render_json(result))

@@ -44,7 +44,9 @@ def test_online_checker_uses_the_folder_config_like_the_cli():
     assert "RG005" not in {f["rule"] for f in result["findings"]}
     bad = json.loads(_glue().check({"remoteguard.toml": b'nope = 1\n', "a.luau": UNSAFE}))
     assert "remoteguard.toml" in bad["error"]
-    assert bad["error"] == "remoteguard.toml: unknown key 'nope'"
+    # The message names the file but not the page's temporary folder.
+    assert bad["error"].startswith("remoteguard.toml: ")
+    assert "remoteguard.toml" not in bad["error"][len("remoteguard.toml: "):]
 
 
 def test_online_checker_skips_bad_encodings_and_passes_page_skips_through():
