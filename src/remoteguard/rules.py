@@ -30,7 +30,7 @@ _INSTANCE_MEMBERS = frozenset({
     "Parent", "Character", "Humanoid", "Position", "CFrame", "Size", "Anchored", "CanCollide",
     "Transparency", "Material", "Color", "Health", "MaxHealth", "Backpack", "PrimaryPart", "Handle",
     "ClassName", "Destroy", "Clone", "FindFirstChild", "FindFirstChildOfClass", "WaitForChild",
-    "GetChildren", "GetDescendants", "SetAttribute", "GetAttribute", "ClearAllChildren", "TakeDamage",
+    "GetChildren", "GetDescendants", "SetAttribute", "ClearAllChildren", "TakeDamage",
     "MoveTo", "PivotTo", "GetPivot", "Equip", "Unequip", "Activate"})
 _SINK_METHODS = frozenset({"TakeDamage", "SetAsync", "UpdateAsync", "IncrementAsync"})
 _SINK_FIELDS = frozenset({"Health", "Value", "MaxHealth", "WalkSpeed", "JumpPower"})
@@ -128,6 +128,8 @@ def _benign(nc: list[Token], u: int) -> bool:
         return True  # table lookup key, or packing varargs
     if is_op(prev, "not") or is_op(nxt, "==", "~=") or is_op(prev, "==", "~="):
         return True
+    if is_op(prev, "if", "elseif", "while", "and", "or") and is_op(nxt, "then", "do", "and", "or"):
+        return True  # a plain truthiness test such as `if block then` reads no field of the value
     name = _call_of(nc, u)
     return bool(name) and (last_segment(name) in _BENIGN_CALLS or name.startswith(_BENIGN_PREFIXES))
 
@@ -155,7 +157,11 @@ def _rg003(ctx: _Ctx, p: str) -> bool:
 
 def _arg_index(nc: list[Token], u: int) -> int:
     """Zero-based position of nc[u] in the argument list of its call."""
-    k = next(enclosing_parens(nc, u))
+    return _arg_index_in(nc, next(enclosing_parens(nc, u)), u)
+
+
+def _arg_index_in(nc: list[Token], k: int, u: int) -> int:
+    """Zero-based position of nc[u] in the argument list opened at nc[k]."""
     depth = count = 0
     for tok in nc[k + 1 : u]:
         if is_op(tok, "(", "[", "{"):
@@ -304,6 +310,8 @@ def _exec_sink(nc: list[Token], u: int) -> str | None:
             return f"{root.value}[...]"
     for k in enclosing_parens(nc, u):
         name = callee(nc, k)
+        if name == "Instance.new" and _arg_index_in(nc, k, u) != 0:
+            continue  # only the class name selects code; the parent argument does not
         if name in _EXEC_CALLS:
             return f"{name}()"
     return None

@@ -394,6 +394,23 @@ def _visible_function(name: str, scopes: list[_Scope]) -> int | None:
     return None
 
 
+def _field_functions(nc: list[Token]) -> dict[str, int]:
+    """`function A.b(` definitions anywhere in the file, by name; a name defined twice is dropped."""
+    found: dict[str, int] = {}
+    twice: set[str] = set()
+    for i, tok in enumerate(nc):
+        spend()
+        if not _is(tok, "function") or i + 1 >= len(nc) or nc[i + 1].kind != "name":
+            continue
+        name, p = _name_chain(nc, i + 1)
+        if "." not in name or p >= len(nc) or not _is(nc[p], "("):
+            continue
+        if name in found:
+            twice.add(name)
+        found[name] = i
+    return {name: f for name, f in found.items() if name not in twice}
+
+
 def _name_chain(nc: list[Token], p: int) -> tuple[str, int]:
     name = ""
     while p < len(nc) and nc[p].kind == "name":
@@ -515,6 +532,7 @@ def find_handlers(
     expression_start = -1
     handlers: list[Handler] = []
     shadowed: frozenset[str] | None = None
+    field_functions: dict[str, int] | None = None
     services = knit_services(nc)
     knit = bool(services)
     for i, tok in enumerate(nc):
@@ -568,6 +586,12 @@ def find_handlers(
         else:
             name, _ = _name_chain(nc, arg)
             f = _visible_function(name, scopes)
+            if f is None and "." in name:
+                # `remote.OnServerInvoke = Module.handler` runs when the binding line runs, so a
+                # table function defined anywhere in the file (often below) is the handler.
+                if field_functions is None:
+                    field_functions = _field_functions(nc)
+                f = field_functions.get(name)
             if f is None:
                 continue
         parsed = _parse_function(nc, f)
