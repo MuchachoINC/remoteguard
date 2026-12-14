@@ -183,10 +183,6 @@ Config, baselines and inline suppressions can hide findings. Review changes to t
 | [RG006](docs/rules.md#rg006) | Medium | The server waits on a client through `InvokeClient` |
 | [RG007](docs/rules.md#rg007) | Low | A player-like parameter appears after the sender position |
 
-## Online checker
-
-Try it without installing anything: [muchachoinc.github.io/remoteguard](https://muchachoinc.github.io/remoteguard/). Paste a server script or pick a folder and the same scanner runs in your browser tab as WebAssembly. Your code is not uploaded: the page only downloads the Python runtime and the RemoteGuard wheel.
-
 ## What it doesn't catch
 
 RemoteGuard follows token patterns within a file. It sees direct `OnServerEvent` and `OnServerInvoke` bindings and, for a service created with a Knit `CreateService` call in the same file, client methods and signals written as `function Service.Client:Method(...)`, `function Service.Client.Method(self, ...)`, `Service.Client.Method = function(self, ...)` and `Service.Client.Signal:Connect(...)` (or `self.Client.Signal:Connect(...)`). Client functions written inside the `Client = { ... }` table or assigned through `Client["Name"]`, and handlers registered through other networking libraries such as Blink, are not checked. It can miss other indirect bindings, validation in other modules, and application-specific permissions or state invariants. Review each finding against the surrounding code and test the server's validation independently.

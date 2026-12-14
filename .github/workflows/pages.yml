@@ -1,18 +1,12 @@
 name: Online checker
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "web/**"
-      - "src/**"
-      - "examples/vulnerable-game/**"
-      - "tools/build_site.py"
-      - "pyproject.toml"
-      - ".github/workflows/pages.yml"
+  # The page is built on pull requests to catch breakage. Publishing is manual
+  # only and stays off until the checker has had its own safety review.
   pull_request:
     paths:
       - "web/**"
+      - "src/**"
       - "tools/build_site.py"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
@@ -46,7 +40,7 @@ jobs:
   deploy:
     name: Publish online checker
     needs: build
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       pages: write
