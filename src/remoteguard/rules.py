@@ -30,8 +30,9 @@ _INSTANCE_MEMBERS = frozenset({
     "Parent", "Character", "Humanoid", "Position", "CFrame", "Size", "Anchored", "CanCollide",
     "Transparency", "Material", "Color", "Health", "MaxHealth", "Backpack", "PrimaryPart", "Handle",
     "ClassName", "Destroy", "Clone", "FindFirstChild", "FindFirstChildOfClass", "WaitForChild",
-    "GetChildren", "GetDescendants", "SetAttribute", "GetAttribute", "ClearAllChildren", "TakeDamage",
+    "GetChildren", "GetDescendants", "SetAttribute", "ClearAllChildren", "TakeDamage",
     "MoveTo", "PivotTo", "GetPivot", "Equip", "Unequip", "Activate"})
+_INSTANCE_READS = frozenset({"GetAttribute", "GetAttributes", "HasTag", "GetTags"})
 _SINK_METHODS = frozenset({"TakeDamage", "SetAsync", "UpdateAsync", "IncrementAsync"})
 _SINK_FIELDS = frozenset({"Health", "Value", "MaxHealth", "WalkSpeed", "JumpPower"})
 _MONEY_SUBSTR = ("cash", "coin", "gold", "money", "currency", "points", "balance")
@@ -128,6 +129,8 @@ def _benign(nc: list[Token], u: int) -> bool:
         return True  # table lookup key, or packing varargs
     if is_op(prev, "not") or is_op(nxt, "==", "~=") or is_op(prev, "==", "~="):
         return True
+    if is_op(prev, "if", "elseif", "while") and is_op(nxt, "then", "do", "and", "or"):
+        return True  # `if block then` only tests the value; `ready and amount or 1` passes it on
     name = _call_of(nc, u)
     return bool(name) and (last_segment(name) in _BENIGN_CALLS or name.startswith(_BENIGN_PREFIXES))
 
@@ -143,20 +146,49 @@ def _unknown_callee(ctx: _Ctx, u: int) -> str | None:
 
 def _rg003(ctx: _Ctx, p: str) -> bool:
     nc = ctx.nc
+    weak: tuple[int, str] | None = None  # first medium finding, kept in case no high one follows
     for u in uses(nc, p):
         nxt = at(nc, u + 2)
-        if is_op(at(nc, u + 1), ".", ":") and nxt is not None and nxt.value in _INSTANCE_MEMBERS:
-            if not check(nc, p, u, "instance"):
-                ctx.add("RG003", nc[u].line, f"Client-supplied '{p}' is used as an Instance without an ownership or class check.",
-                        f"Check {p}:IsA(...) and {p}:IsDescendantOf(...) before using it.")
-                return True
-    return False
+        member = is_op(at(nc, u + 1), ".", ":") and nxt is not None and nxt.value in _INSTANCE_MEMBERS
+        read = is_op(at(nc, u + 1), ":") and nxt is not None and nxt.value in _INSTANCE_READS
+        parent = _new_instance_parent(nc, u)
+        if not (member or read or parent) or (weak and not member) or check(nc, p, u, "instance"):
+            continue
+        if member:
+            ctx.add("RG003", nc[u].line, f"Client-supplied '{p}' is used as an Instance without an ownership or class check.",
+                    f"Check {p}:IsA(...) and {p}:IsDescendantOf(...) before using it.")
+            return True
+        if weak is None:
+            weak = (u, "read" if read else "parent")
+    if weak is None:
+        return False
+    u, what = weak
+    if what == "read":
+        ctx.add("RG003", nc[u].line, f"Client-supplied '{p}' is read with {nc[u + 2].value}() without an ownership or class check, so the client chooses which object's data the server trusts.",
+                f"Check {p}:IsA(...) and {p}:IsDescendantOf(...) before trusting what it reports.", "medium")
+    else:
+        ctx.add("RG003", nc[u].line, f"Client-supplied '{p}' is the parent of a new Instance without an ownership or class check, so the client chooses where it goes.",
+                f"Check {p}:IsA(...) and {p}:IsDescendantOf(...) before parenting to it.", "medium")
+    return False  # a medium warning must not hide RG001 for the same value
+
+
+def _new_instance_parent(nc: list[Token], u: int) -> bool:
+    """nc[u] is the whole second argument of `Instance.new(class, parent)`."""
+    if not (is_op(at(nc, u - 1), ",") and is_op(at(nc, u + 1), ")", "::")):
+        return False
+    k = next(enclosing_parens(nc, u), None)
+    return k is not None and callee(nc, k) == "Instance.new" and _arg_index_in(nc, k, u) == 1
 
 
 def _arg_index(nc: list[Token], u: int) -> int:
     """Zero-based position of nc[u] in the argument list of its call."""
-    k = next(enclosing_parens(nc, u))
+    return _arg_index_in(nc, next(enclosing_parens(nc, u)), u)
+
+
+def _arg_index_in(nc: list[Token], k: int, u: int) -> int:
+    """Zero-based position of nc[u] in the argument list opened at nc[k]."""
     depth = count = 0
+    spend(max(0, u - k))
     for tok in nc[k + 1 : u]:
         if is_op(tok, "(", "[", "{"):
             depth += 1
@@ -304,6 +336,8 @@ def _exec_sink(nc: list[Token], u: int) -> str | None:
             return f"{root.value}[...]"
     for k in enclosing_parens(nc, u):
         name = callee(nc, k)
+        if name == "Instance.new" and _arg_index_in(nc, k, u) != 0:
+            continue  # only the class name selects code; the parent argument does not
         if name in _EXEC_CALLS:
             return f"{name}()"
     return None

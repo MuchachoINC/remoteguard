@@ -1,0 +1,100 @@
+"""Small scripts modelled on patterns found in open-source Roblox games.
+
+Each file starts with `-- expect: RULE@LINE:SEVERITY ...` (or `-- expect: none`) and the
+scan must report exactly those findings, so false alarms, misses and severity changes fail.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from remoteguard.config import load_config
+from remoteguard.scan import scan_path
+
+FIXTURES = Path(__file__).parent / "fixtures" / "realworld"
+
+
+def _expected(path: Path) -> set[tuple[str, int, str]]:
+    first = path.read_text(encoding="utf-8").splitlines()[0]
+    assert first.startswith("-- expect:"), path.name
+    words = first.removeprefix("-- expect:").split()
+    if words == ["none"]:
+        return set()
+    out = set()
+    for word in words:
+        rule, rest = word.split("@")
+        line, severity = rest.split(":")
+        out.add((rule, int(line), severity))
+    return out
+
+
+@pytest.mark.parametrize("path", sorted(FIXTURES.glob("*.luau")), ids=lambda p: p.stem)
+def test_realworld_pattern(path, tmp_path):
+    target = tmp_path / path.name
+    target.write_bytes(path.read_bytes())
+    result = scan_path(target, load_config(tmp_path))
+    assert result.handlers, f"no handler found in {path.name}"
+    assert {(f.rule, f.line, f.severity) for f in result.findings} == _expected(path)
+
+
+def _handlers(src: str):
+    from remoteguard.handlers import find_handlers
+    from remoteguard.tokenizer import tokenize
+
+    return find_handlers(tokenize(src), "x.luau")
+
+
+def test_late_binding_skips_ambiguous_tables_and_fields():
+    body = "\n  store.Value = amount\nend\n"
+    for src in (
+        # The inner table reuses the outer name, so `M.buy` could be either one.
+        "local M = {}\nfunction M.init()\n  R.OnServerInvoke = M.buy\nend\n"
+        "do\n  local M = {}\n  function M.buy(player, amount)" + body + "end\n",
+        # The field is replaced after its definition.
+        "local M = {}\nfunction M.init()\n  R.OnServerInvoke = M.buy\nend\n"
+        "function M.buy(player, amount)" + body + "M.buy = other\n",
+        # A colon method would receive the player as self.
+        "local M = {}\nfunction M.init()\n  R.OnServerInvoke = M.buy\nend\n"
+        "function M:buy(player, amount)" + body,
+    ):
+        assert _handlers(src) == [], src
+
+
+def test_nested_instance_new_calls_stay_within_the_work_limit():
+    import time
+
+    from remoteguard.config import Config
+    from remoteguard.scan import scan_path
+
+    # The client value sits in every call's argument list, which once took minutes.
+    nested = "Instance.new('P', x, " * 600 + "1" + ")" * 600
+    src = "R.OnServerEvent:Connect(function(player, x)\n  local a = " + nested + "\nend)\n"
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "deep.luau"
+        path.write_text(src, encoding="utf-8")
+        started = time.monotonic()
+        scan_path(path, Config())
+        assert time.monotonic() - started < 20
+
+
+def test_many_checked_attribute_reads_stay_within_the_work_limit():
+    from remoteguard.config import Config
+    from remoteguard.scan import scan_path
+    import tempfile
+
+    reads = "".join(f"  local a{i} = chest:GetAttribute('A{i}')\n" for i in range(70))
+    src = (
+        "A.OnServerEvent:Connect(function(player, chest)\n"
+        "  if typeof(chest) ~= 'Instance' or not chest:IsA('Model') then return end\n" + reads + "end)\n"
+        "B.OnServerEvent:Connect(function(player, amount)\n  store.Value = amount\nend)\n"
+    )
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "reads.luau"
+        path.write_text(src, encoding="utf-8")
+        result = scan_path(path, Config())
+    assert not result.warnings
+    assert ("RG001", "high") in {(f.rule, f.severity) for f in result.findings}
