@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- RG001 checks a few exact if-chain shapes more closely. Every other shape keeps the earlier answer. A use in the `else` of a plain `if typeof(x) == "T"` is reported, and so is a use in an `elseif` whose conditions don't mention `x`. A chain of plain checks such as `if not x then return elseif typeof(x) ~= "number" then return end`, and `if typeof(x) == "number" then ... else return end`, now covers the code after it. A part covers that code only when its last statement is `return` or `error(...)`.
+
 ## 0.2.0 (2026-12-14)
 
 - Checked accuracy on eight open-source Roblox projects (docs/accuracy.md) and fixed what it found: `Instance.new` parent arguments are now a medium RG003 instead of RG004, `if x then` truthiness tests no longer count as RG001 uses, attribute reads on a client Instance are a medium RG003 instead of high, and `remote.OnServerInvoke = Module.fn` finds `fn` when it is defined once further down the file.

@@ -204,18 +204,155 @@ def _if_guard(nc: list[Token], p: str, u: int, kind: str) -> bool:
             ),
             None,
         )
-        if then is None or not _pred(nc[i + 1 : then], p, kind):
+        if then is None:
+            continue
+        cond = nc[i + 1 : then]
+        if not _pred(cond, p, kind):
+            if kind == "type" and u > then and _plain_chain_guards(nc, p, u, i, then):
+                return True
             continue
         if u < then:
             return True  # the use is inside the guard condition itself
         end = match_block_end(nc, i)
         if u < end:
+            if kind == "type" and _plain(cond, p) == "==" and _outside_positive_part(nc, p, u, i, then, end):
+                continue  # `else` / unrelated `elseif` of `if typeof(x) == "T"`: x was not checked there
             return True  # wrapped by the guard, or on its failure path
-        cond = nc[i + 1 : then]
         if _rejects(cond, p, kind) and (
             _has_exit(nc, then + 1, end) or _assigns(nc, then + 1, end, p)
         ):
             return True
+        if kind == "type" and _plain_chain_guards(nc, p, u, i, then):
+            return True
+    return False
+
+
+# --- exact if-chain shapes ------------------------------------------------------------
+# These two rules change the general answer above only for chains whose conditions are
+# each a single plain check of p, so a guess about anything more complex never applies.
+
+
+def _plain(cond: list[Token], p: str) -> str | None:
+    """'==' or '~=' for exactly `typeof(p) == "T"` / `"T" ~= typeof(p)`; 'nil' for `not p` / `p == nil`."""
+    vals = [(t.kind, t.value) for t in cond]
+    call = [("name", "typeof"), ("op", "("), ("name", p), ("op", ")")]
+    call_type = [("name", "type"), ("op", "("), ("name", p), ("op", ")")]
+    if len(cond) == 6 and vals[:4] in (call, call_type) and vals[4][1] in ("==", "~=") and cond[5].kind == "string":
+        return vals[4][1]
+    if len(cond) == 6 and cond[0].kind == "string" and vals[1][1] in ("==", "~=") and vals[2:] in (call, call_type):
+        return vals[1][1]
+    if vals == [("keyword", "not"), ("name", p)] or vals in (
+        [("name", p), ("op", "=="), ("keyword", "nil")], [("keyword", "nil"), ("op", "=="), ("name", p)]
+    ):
+        return "nil"
+    return None
+
+
+_parts_cache: tuple = (None, {})  # (token list, its parts by `if` index); replaced whole, never shared
+
+
+def _parts(nc: list[Token], i: int, then: int, end: int) -> list[tuple[int, int, int, int]] | None:
+    """Cached _split_parts: a handler checks many uses against the same `if`."""
+    global _parts_cache
+    seen, table = _parts_cache
+    if seen is not nc:
+        table = {}
+        _parts_cache = (nc, table)
+    if i not in table:
+        table[i] = _split_parts(nc, i, then, end)
+    return table[i]
+
+
+def _split_parts(nc: list[Token], i: int, then: int, end: int) -> list[tuple[int, int, int, int]] | None:
+    """(cond start, cond end, body start, body end) for each part of the `if` at nc[i].
+
+    An `else` part has cond start == cond end. None when an if-expression makes it unclear.
+    """
+    out: list[tuple[int, int, int, int]] = []
+    c0, c1, b0 = i + 1, then, then + 1
+    depth = 0
+    j = then + 1
+    spend(max(0, end - then))
+    while j < end:
+        tok = nc[j]
+        if tok.kind == "keyword":
+            if tok.value in _OPENERS and (tok.value != "if" or stmt_if(nc, j)):
+                depth += 1
+            elif tok.value in ("end", "until"):
+                depth -= 1
+            elif depth == 0 and tok.value == "if":
+                return None  # an if-expression at this level: leave the general answer
+            elif depth == 0 and tok.value in ("else", "elseif"):
+                out.append((c0, c1, b0, j))
+                if tok.value == "else":
+                    c0 = c1 = b0 = j + 1
+                else:
+                    k = next((x for x in range(j + 1, end) if nc[x].kind == "keyword" and nc[x].value == "then"), None)
+                    if k is None:
+                        return None
+                    c0, c1, b0 = j + 1, k, k + 1
+                    j = k
+        j += 1
+    out.append((c0, c1, b0, end))
+    return out
+
+
+def _ends_with_exit(nc: list[Token], b0: int, b1: int) -> bool:
+    """The part's last top-level statement is `return ...` or `error(...)`."""
+    depth = 0
+    last_exit = False
+    for x in range(b0, b1):
+        tok = nc[x]
+        if tok.kind == "keyword" and (tok.value in _OPENERS and (tok.value != "if" or stmt_if(nc, x))):
+            depth += 1
+            last_exit = False
+        elif tok.kind == "keyword" and tok.value in ("end", "until"):
+            depth -= 1
+        elif depth == 0 and stmt_start(nc, x):
+            last_exit = (tok.kind == "keyword" and tok.value == "return") or (
+                tok.value == "error" and is_op(at(nc, x + 1), "(")
+            )
+    return last_exit
+
+
+def _plain_chain_guards(nc: list[Token], p: str, u: int, i: int, then: int) -> bool:
+    """Code after the `if` is reached only with p checked, judged from plain checks alone.
+
+    `if not p then return elseif typeof(p) ~= "T" then return end`, and
+    `if typeof(p) == "T" then ... else return end`.
+    """
+    if _plain(nc[i + 1 : then], p) is None:
+        return False  # cheap: the first condition must already be a plain check of p
+    end = match_block_end(nc, i)
+    if u <= end:
+        return False
+    parts = _parts(nc, i, then, end)
+    if parts is None:
+        return False
+    forms = [_plain(nc[c0:c1], p) if c0 < c1 else "else" for c0, c1, _, _ in parts]
+    if None in forms:
+        return False
+    if "else" not in forms and all(f in ("~=", "nil") for f in forms) and "~=" in forms:
+        return all(_ends_with_exit(nc, b0, b1) for _, _, b0, b1 in parts)
+    if forms == ["==", "else"]:
+        return _ends_with_exit(nc, parts[1][2], parts[1][3])
+    return False
+
+
+def _outside_positive_part(nc: list[Token], p: str, u: int, i: int, then: int, end: int) -> bool:
+    """u is in the `else`, or in an `elseif` whose condition doesn't name p, of `if typeof(p) == "T"`."""
+    parts = _parts(nc, i, then, end)
+    if parts is None or len(parts) < 2:
+        return False
+    for n, (c0, c1, b0, b1) in enumerate(parts):
+        if b0 <= u < b1 and n > 0:
+            if c0 == c1:
+                return len(parts) == 2  # the else of a plain if/else; after other elseifs, leave it
+            named = any(
+                nc[x].value == p and nc[x].kind == "name"
+                for e0, e1, _, _ in parts[1 : n + 1] for x in range(e0, e1)
+            )
+            return not named
     return False
 
 
