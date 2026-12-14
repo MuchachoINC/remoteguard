@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE = ROOT / "examples" / "vulnerable-game"
+MARKER = ".remoteguard-site"
 
 
 def main(argv: list[str]) -> int:
@@ -24,8 +25,8 @@ def main(argv: list[str]) -> int:
         return 1
     out = Path(argv[2])
     if out.exists():
-        # Only replace a folder this script built before (it always writes .nojekyll).
-        if not (out / ".nojekyll").is_file():
+        # Only replace a folder this script built before.
+        if not (out / MARKER).is_file():
             print(f"{out} exists and was not built by this script; pick an empty path", file=sys.stderr)
             return 1
         shutil.rmtree(out)
@@ -37,6 +38,7 @@ def main(argv: list[str]) -> int:
     }
     (out / "example.json").write_text(json.dumps(example), encoding="utf-8")
     (out / ".nojekyll").write_text("", encoding="utf-8")
+    (out / MARKER).write_text("Built by tools/build_site.py\n", encoding="utf-8")
     print(f"built {out} with {wheels[0].name} and {len(example)} example files")
     return 0
 

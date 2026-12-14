@@ -135,6 +135,7 @@ $("example").addEventListener("click", async () => {
     const response = await fetch("example.json");
     if (!response.ok) throw new Error("example not found");
     const files = await response.json();
+    if (run !== latest) return; // a newer check started while the example loaded
     source.value = Object.entries(files)
       .map(([name, text]) => `-- ${name}\n${text}`)
       .join("\n");
@@ -152,22 +153,25 @@ $("folder").addEventListener("change", async (event) => {
   event.target.value = "";
   const skipped = [];
   const wanted = [];
+  let config = null;
   for (const file of chosen) {
     const path = (file.webkitRelativePath || file.name).split("/").slice(1).join("/") || file.name;
     const parts = path.split("/");
     if (path === "remoteguard.toml") {
-      wanted.push([path, file]);
+      config = file; // read first, so the file limit can never drop the settings
     } else if (/\.luau?$/i.test(file.name) && !parts.slice(0, -1).some((part) => SKIP_DIRS.has(part.toLowerCase()))) {
       wanted.push([path, file]);
     }
   }
-  if (!wanted.some(([path]) => path !== "remoteguard.toml")) {
+  if (!wanted.length) {
     showError("That folder has no .lua or .luau files outside Packages and similar folders.");
     return;
   }
   setStatus(`Reading ${wanted.length} files…`);
   const files = {};
   try {
+    if (config) files["remoteguard.toml"] = new Uint8Array(await config.arrayBuffer());
+    if (run !== latest) return;
     for (const [index, [path, file]] of wanted.entries()) {
       if (index >= MAX_FILES) {
         skipped.push(`${wanted.length - MAX_FILES} more files: skipped because the page reads at most ${MAX_FILES.toLocaleString()} files; use the command line for the rest`);
@@ -186,7 +190,7 @@ $("folder").addEventListener("change", async (event) => {
   }
   source.value = "";
   const count = Object.keys(files).filter((path) => path !== "remoteguard.toml").length;
-  check(files, `${count} file${count === 1 ? "" : "s"}`, skipped, run);
+  check(files, `the folder (${count} file${count === 1 ? "" : "s"} read)`, skipped, run);
 });
 
 async function start() {
