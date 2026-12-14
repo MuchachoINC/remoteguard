@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; connect-src 'self' https://cdn.jsdelivr.net; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>RemoteGuard online checker</title>
+<meta name="description" content="Check Roblox Luau server remote handlers for unchecked client input, in your browser. Your code is never uploaded.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1>RemoteGuard <span class="tag">online checker</span></h1>
+    <p class="sub">Finds Roblox server remote handlers that trust client input.</p>
+  </div>
+  <nav>
+    <a href="https://github.com/MuchachoINC/remoteguard">GitHub</a>
+    <a href="https://github.com/MuchachoINC/remoteguard/blob/main/docs/rules.md">Rules</a>
+    <a href="https://pypi.org/project/remoteguard/">PyPI</a>
+  </nav>
+</header>
+
+<main>
+  <section class="pane" aria-labelledby="input-title">
+    <div class="pane-head">
+      <h2 id="input-title">Server script</h2>
+      <span class="private">Runs in this tab. Your code is never uploaded.</span>
+    </div>
+    <textarea id="source" spellcheck="false" autocomplete="off" autocapitalize="off"
+      aria-label="Luau server script" placeholder="Paste a server script here, for example:
+
+BuyEvent.OnServerEvent:Connect(function(player, itemId, amount)
+    player.leaderstats.Coins.Value -= amount
+end)"></textarea>
+    <div class="actions">
+      <button id="check" class="primary" type="button" disabled>Check script</button>
+      <button id="example" type="button" disabled>Load example game</button>
+      <label class="filebtn" id="folder-label" aria-disabled="true">
+        <input id="folder" type="file" webkitdirectory multiple disabled>
+        Check a folder
+      </label>
+    </div>
+    <p id="status" class="status" role="status">Loading the checker…</p>
+  </section>
+
+  <section class="pane" aria-labelledby="result-title">
+    <div class="pane-head">
+      <h2 id="result-title">Findings</h2>
+      <span id="summary" class="summary"></span>
+    </div>
+    <div id="results" class="results" aria-live="polite">
+      <p class="empty">Findings show up here with the file, line, rule and a suggested fix.</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>RemoteGuard <span id="version"></span> runs here as WebAssembly. It reads token patterns in one file at a time, so review each finding and keep testing your server checks. <a href="https://github.com/MuchachoINC/remoteguard#what-it-doesnt-catch">What it doesn't catch</a>.</p>
+  <p>Use it on every commit: <code>pip install remoteguard</code></p>
+</footer>
+<script src="https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.js"
+  integrity="sha384-0Tw0jFeRF+UzB1HbzjzDi5ZNMyMclQPHmYkEquv9V+lAj/rZBHxu1c35Uq28kDPo"
+  crossorigin="anonymous"></script>
+<script src="app.js"></script>
+</body>
+</html>
