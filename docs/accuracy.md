@@ -32,7 +32,7 @@ Fixed false alarms:
 
 - `Instance.new("Attachment", part)` was reported as client data choosing what code runs (RG004). Only the class name argument counts now.
 - `if blocking then` on a client toggle was reported as an unchecked use (RG001). A plain truthiness test no longer counts as a use.
-- Reading `GetAttribute` after a `typeof` check, with a rejecting `IsA` check later in the handler, was reported as an unchecked Instance (RG003). A read followed by a check such as `if not prop:IsA("Model") then return end` no longer counts. A read with no class check at all is still reported, at medium, because the server would be trusting data on an object the client picked. A client-chosen parent for `Instance.new` is reported the same way.
+- Reading `GetAttribute` on a client object after only a `typeof` check was reported as high (RG003), the same as destroying or moving it. It is now medium: the read changes nothing, but the server still trusts data on an object the client picked. A client-chosen parent for `Instance.new` is reported the same way. Traitor's prop handler, which reads an attribute before its class check, went from high to medium.
 
 Fixed miss:
 

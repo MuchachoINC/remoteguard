@@ -1,5 +1,5 @@
--- expect: none
--- The handler reads an attribute before its class check; reading an attribute changes nothing.
+-- expect: RG003@13:medium
+-- The handler reads an attribute before its class check, so it trusts data on an object the client picked.
 local lastFired = {}
 
 PossessRemote.OnServerEvent:Connect(function(player, prop)

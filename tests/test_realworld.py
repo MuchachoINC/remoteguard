@@ -79,3 +79,22 @@ def test_nested_instance_new_calls_stay_within_the_work_limit():
         started = time.monotonic()
         scan_path(path, Config())
         assert time.monotonic() - started < 20
+
+
+def test_many_checked_attribute_reads_stay_within_the_work_limit():
+    from remoteguard.config import Config
+    from remoteguard.scan import scan_path
+    import tempfile
+
+    reads = "".join(f"  local a{i} = chest:GetAttribute('A{i}')\n" for i in range(70))
+    src = (
+        "A.OnServerEvent:Connect(function(player, chest)\n"
+        "  if typeof(chest) ~= 'Instance' or not chest:IsA('Model') then return end\n" + reads + "end)\n"
+        "B.OnServerEvent:Connect(function(player, amount)\n  store.Value = amount\nend)\n"
+    )
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "reads.luau"
+        path.write_text(src, encoding="utf-8")
+        result = scan_path(path, Config())
+    assert not result.warnings
+    assert ("RG001", "high") in {(f.rule, f.severity) for f in result.findings}

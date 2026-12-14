@@ -144,15 +144,6 @@ def _unknown_callee(ctx: _Ctx, u: int) -> str | None:
 
 # --- RG003 / RG001 -------------------------------------------------------------------
 
-def _instance_checked_later(nc: list[Token], p: str, u: int) -> bool:
-    """A later use of p sits behind a rejecting class or ownership check that comes after nc[u].
-
-    For example `if not p:IsA("Model") then return end` further down: the early read only
-    looked, and anything the handler does with p afterwards is checked.
-    """
-    return any(check(nc, p, k, "instance") for k in uses(nc, p, u + 1))
-
-
 def _rg003(ctx: _Ctx, p: str) -> bool:
     nc = ctx.nc
     weak: tuple[int, str] | None = None  # first medium finding, kept in case no high one follows
@@ -161,9 +152,7 @@ def _rg003(ctx: _Ctx, p: str) -> bool:
         member = is_op(at(nc, u + 1), ".", ":") and nxt is not None and nxt.value in _INSTANCE_MEMBERS
         read = is_op(at(nc, u + 1), ":") and nxt is not None and nxt.value in _INSTANCE_READS
         parent = _new_instance_parent(nc, u)
-        if not (member or read or parent) or check(nc, p, u, "instance"):
-            continue
-        if read and _instance_checked_later(nc, p, u):
+        if not (member or read or parent) or (weak and not member) or check(nc, p, u, "instance"):
             continue
         if member:
             ctx.add("RG003", nc[u].line, f"Client-supplied '{p}' is used as an Instance without an ownership or class check.",
@@ -180,7 +169,7 @@ def _rg003(ctx: _Ctx, p: str) -> bool:
     else:
         ctx.add("RG003", nc[u].line, f"Client-supplied '{p}' is the parent of a new Instance without an ownership or class check, so the client chooses where it goes.",
                 f"Check {p}:IsA(...) and {p}:IsDescendantOf(...) before parenting to it.", "medium")
-    return True
+    return False  # a medium warning must not hide RG001 for the same value
 
 
 def _new_instance_parent(nc: list[Token], u: int) -> bool:
