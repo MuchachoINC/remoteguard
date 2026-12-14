@@ -66,6 +66,64 @@ REPORTED = {
             return v + 1
         end
         """,
+    "chain_inside_unrelated_if": """\
+        r.OnServerInvoke = function(player, v)
+            if player:GetAttribute("Strict") then
+                if not v then
+                    return
+                elseif typeof(v) ~= "number" then
+                    return
+                end
+            end
+            return v + 1
+        end
+        """,
+    "chain_inside_loop": """\
+        r.OnServerInvoke = function(player, v)
+            for _ = 1, player:GetAttribute("Attempts") do
+                if typeof(v) == "number" then
+                    print("ok")
+                else
+                    return
+                end
+            end
+            return v + 1
+        end
+        """,
+    "chain_inside_helper_with_own_parameter": """\
+        r.OnServerInvoke = function(player, v)
+            local function audit(v)
+                if typeof(v) == "number" then
+                    print("ok")
+                else
+                    return
+                end
+            end
+            audit(0)
+            return v + 1
+        end
+        """,
+    "reassigned_after_chain": """\
+        r.OnServerInvoke = function(player, v)
+            if typeof(v) == "number" then
+                v = player:GetAttribute("Override")
+            else
+                return
+            end
+            return v + 1
+        end
+        """,
+    "conditional_error_on_next_line": """\
+        r.OnServerInvoke = function(player, v)
+            if typeof(v) == "number" then
+                print("ok")
+            else
+                local strict = player:GetAttribute("Strict") and
+                    error("Bad amount")
+            end
+            return v + 1
+        end
+        """,
 }
 
 
@@ -132,6 +190,37 @@ CLEAN = {
             if typeof(v) ~= "number" then
                 return
             else
+                return v + 1
+            end
+        end
+        """,
+    "logged_in_else": """\
+        r.OnServerInvoke = function(player, v)
+            if typeof(v) == "number" then
+                return v + 1
+            else
+                warn("Bad amount:", v or "<missing>")
+            end
+        end
+        """,
+    "type_read_into_local": """\
+        r.OnServerInvoke = function(player, v)
+            local kind = typeof(v)
+            if typeof(v) == "number" then
+                return v + 1
+            elseif kind == "string" then
+                return #v
+            end
+        end
+        """,
+    "chain_then_use_in_nested_block": """\
+        r.OnServerInvoke = function(player, v, t)
+            if not v then
+                return
+            elseif typeof(v) ~= "number" then
+                error("bad")
+            end
+            if t then
                 return v + 1
             end
         end

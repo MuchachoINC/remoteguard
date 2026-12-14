@@ -248,16 +248,21 @@ def _plain(cond: list[Token], p: str) -> str | None:
     return None
 
 
-_parts_cache: tuple = (None, {})  # (token list, its parts by `if` index); replaced whole, never shared
+_parts_cache: tuple = (None, {})  # (token list, facts about it); replaced whole, never shared
 
 
-def _parts(nc: list[Token], i: int, then: int, end: int) -> list[tuple[int, int, int, int]] | None:
-    """Cached _split_parts: a handler checks many uses against the same `if`."""
+def _table(nc: list[Token]) -> dict:
     global _parts_cache
     seen, table = _parts_cache
     if seen is not nc:
         table = {}
         _parts_cache = (nc, table)
+    return table
+
+
+def _parts(nc: list[Token], i: int, then: int, end: int) -> list[tuple[int, int, int, int]] | None:
+    """Cached _split_parts: a handler checks many uses against the same `if`."""
+    table = _table(nc)
     if i not in table:
         table[i] = _split_parts(nc, i, then, end)
     return table[i]
@@ -297,46 +302,124 @@ def _split_parts(nc: list[Token], i: int, then: int, end: int) -> list[tuple[int
     return out
 
 
+_OPERATOR_KW = frozenset({"and", "or", "not", "in", "return"})
+
+
+def _statement_here(nc: list[Token], x: int) -> bool:
+    """nc[x] starts a statement: a new line or `;`/block keyword before it, and no operator."""
+    prev = at(nc, x - 1)
+    if prev is not None and prev.kind == "op" and prev.value not in (")", "]", "}", ";"):
+        return False  # `strict and\n error(...)`, `x =\n error(...)`, `f(\n error(...))`
+    if prev is not None and prev.kind == "keyword" and prev.value in _OPERATOR_KW:
+        return False
+    return stmt_start(nc, x)
+
+
 def _ends_with_exit(nc: list[Token], b0: int, b1: int) -> bool:
-    """The part's last top-level statement is `return ...` or `error(...)`."""
+    """The part's last top-level statement is `return ...` or `error(...)` (cached per part)."""
+    table = _table(nc)
+    key = ("exit", b0, b1)
+    if key in table:
+        return table[key]
+    spend(max(0, b1 - b0))
     depth = 0
     last_exit = False
     for x in range(b0, b1):
         tok = nc[x]
         if tok.kind == "keyword" and (tok.value in _OPENERS and (tok.value != "if" or stmt_if(nc, x))):
+            if depth == 0:
+                last_exit = False
             depth += 1
-            last_exit = False
         elif tok.kind == "keyword" and tok.value in ("end", "until"):
             depth -= 1
-        elif depth == 0 and stmt_start(nc, x):
+        elif depth == 0 and _statement_here(nc, x):
             last_exit = (tok.kind == "keyword" and tok.value == "return") or (
                 tok.value == "error" and is_op(at(nc, x + 1), "(")
             )
+    table[key] = last_exit
     return last_exit
+
+
+def _cover_limit(nc: list[Token], p: str, i: int, end: int) -> int:
+    """How far past the `if` (closing at nc[end]) a chain's check of p can hold.
+
+    It stops where an enclosing block or branch closes (the `if` sat in a loop, function
+    or branch that later code is outside of), and where p is assigned again.
+    """
+    spend(max(0, len(nc) - end) + max(0, end - i))
+    if _reassigned(nc, p, i, end):
+        return end
+    depth = 0
+    for x in range(end + 1, len(nc)):
+        tok = nc[x]
+        if tok.kind == "keyword":
+            if tok.value in _OPENERS and (tok.value != "if" or stmt_if(nc, x)):
+                depth += 1
+            elif tok.value in ("end", "until"):
+                depth -= 1
+                if depth < 0:
+                    return x
+            elif depth == 0 and tok.value in ("else", "elseif"):
+                return x
+        elif _reassigned(nc, p, x, x + 1):
+            return x
+    return len(nc)
+
+
+def _reassigned(nc: list[Token], p: str, a: int, b: int) -> bool:
+    return any(
+        nc[x].value == p and nc[x].kind == "name" and not is_op(at(nc, x - 1), ".", ":")
+        and is_op(at(nc, x + 1), "=", "+=", "-=", "*=", "/=", "..=") and stmt_start(nc, x)
+        for x in range(a, b)
+    )
 
 
 def _plain_chain_guards(nc: list[Token], p: str, u: int, i: int, then: int) -> bool:
     """Code after the `if` is reached only with p checked, judged from plain checks alone.
 
     `if not p then return elseif typeof(p) ~= "T" then return end`, and
-    `if typeof(p) == "T" then ... else return end`.
+    `if typeof(p) == "T" then ... else return end`. The use must sit in the same block
+    as the `if` (or deeper), and p must not be assigned again in between.
     """
     if _plain(nc[i + 1 : then], p) is None:
         return False  # cheap: the first condition must already be a plain check of p
+    table = _table(nc)
+    key = ("chain", i, p)
+    if key not in table:
+        table[key] = _chain_limit(nc, p, i, then)
+    end, limit = table[key]
+    return end < u < limit
+
+
+def _chain_limit(nc: list[Token], p: str, i: int, then: int) -> tuple[int, int]:
+    """(end of the `if`, index the chain's check holds until); a limit of -1 means it never does."""
     end = match_block_end(nc, i)
-    if u <= end:
-        return False
     parts = _parts(nc, i, then, end)
     if parts is None:
-        return False
+        return end, -1
     forms = [_plain(nc[c0:c1], p) if c0 < c1 else "else" for c0, c1, _, _ in parts]
     if None in forms:
-        return False
+        return end, -1
     if "else" not in forms and all(f in ("~=", "nil") for f in forms) and "~=" in forms:
-        return all(_ends_with_exit(nc, b0, b1) for _, _, b0, b1 in parts)
-    if forms == ["==", "else"]:
-        return _ends_with_exit(nc, parts[1][2], parts[1][3])
-    return False
+        ok = all(_ends_with_exit(nc, b0, b1) for _, _, b0, b1 in parts)
+    elif forms == ["==", "else"]:
+        ok = _ends_with_exit(nc, parts[1][2], parts[1][3])
+    else:
+        ok = False
+    return end, (_cover_limit(nc, p, i, end) if ok else -1)
+
+
+def _typeof_calls(nc: list[Token], p: str) -> list[int]:
+    table = _table(nc)
+    key = ("typeof", p)
+    if key not in table:
+        spend(len(nc))
+        table[key] = [
+            x for x in range(len(nc))
+            if nc[x].value in ("typeof", "type") and nc[x].kind == "name" and is_op(at(nc, x + 1), "(")
+            and at(nc, x + 2) is not None and nc[x + 2].value == p and is_op(at(nc, x + 3), ")")
+        ]
+    return table[key]
 
 
 def _outside_positive_part(nc: list[Token], p: str, u: int, i: int, then: int, end: int) -> bool:
@@ -344,6 +427,10 @@ def _outside_positive_part(nc: list[Token], p: str, u: int, i: int, then: int, e
     parts = _parts(nc, i, then, end)
     if parts is None or len(parts) < 2:
         return False
+    if any(callee(nc, k) in ("print", "warn", "error") for k in enclosing_parens(nc, u)):
+        return False  # only logged: keep the earlier answer
+    if any(not i < x < then and x < u for x in _typeof_calls(nc, p)):
+        return False  # p's type is also read elsewhere (`local kind = typeof(p)`): keep the earlier answer
     for n, (c0, c1, b0, b1) in enumerate(parts):
         if b0 <= u < b1 and n > 0:
             if c0 == c1:
