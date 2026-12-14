@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Checked accuracy on eight open-source Roblox projects (docs/accuracy.md) and fixed what it found: `Instance.new` parent arguments no longer count as RG004, plain truthiness tests no longer count as RG001 uses, reading `GetAttribute` no longer counts as RG003, and `remote.OnServerInvoke = Module.fn` finds `fn` when it is defined further down the file.
+- Checked accuracy on eight open-source Roblox projects (docs/accuracy.md) and fixed what it found: `Instance.new` parent arguments are now a medium RG003 instead of RG004, `if x then` truthiness tests no longer count as RG001 uses, an attribute read followed by an `IsA` check no longer counts as RG003, a lookup in a fixed table followed by a missing-item return counts as a check, and `remote.OnServerInvoke = Module.fn` finds `fn` when it is defined once further down the file.
 - Added an experimental in-browser checker in `web/` (Pyodide). It is built in CI but not published yet.
 - Knit services are scanned: for a service created with `CreateService` in the same file, `function Service.Client:Method(...)` methods, `Service.Client.Method = function(self, ...)` assignments and `Service.Client.Signal:Connect(...)` handlers are checked like direct remote bindings.
 - Fixed handlers with an optional or generic return type (`): number?`, `): Array<number>`) losing findings after their first `if` block.

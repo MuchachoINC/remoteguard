@@ -4,7 +4,7 @@ RemoteGuard was run on open-source Roblox projects and every high or critical fi
 
 ## Projects
 
-Scanned on 2026-12-14 at these commits:
+Scanned on 2026-12-14 at these commits. No one has read every line of these projects, so other misses may exist.
 
 | Project | Commit | Script files | Remote handlers |
 | --- | --- | ---: | ---: |
@@ -24,21 +24,21 @@ Four more projects (paint-or-hide, speakup, slime-defense, Kampfkarren/Roblox) b
 | | Before | After |
 | --- | ---: | ---: |
 | Remote handlers found | 114 | 115 |
-| High or critical findings | 7 | 5 |
-| Of those, false alarms | 3 | 0 |
-| Handlers missed (found by reading the code) | 1 | 0 |
+| High or critical findings | 7 | 4 |
+| Of those, false alarms we know of | 3 | 0 |
+| Known missed handlers | 1 | 0 |
 
 Fixed false alarms:
 
 - `Instance.new("Attachment", part)` was reported as client data choosing what code runs (RG004). Only the class name argument counts now.
 - `if blocking then` on a client toggle was reported as an unchecked use (RG001). A plain truthiness test no longer counts as a use.
-- Reading `GetAttribute` after a `typeof` check but before `IsA` was reported as an unchecked Instance (RG003). Reading an attribute changes nothing, so it no longer counts.
+- Reading `GetAttribute` after a `typeof` check, with the `IsA` check right after it, was reported as an unchecked Instance (RG003). A read followed by a class check no longer counts. A read with no class check at all is still reported, at medium, because the server would be trusting data on an object the client picked. A client-chosen parent for `Instance.new` is reported the same way.
 
 Fixed miss:
 
-- `remote.OnServerInvoke = Shop.processPurchase`, with `function Shop.processPurchase` defined further down the file, was not seen as a handler.
+- `remote.OnServerInvoke = Shop.processPurchase`, with `function Shop.processPurchase` defined further down the file, was not seen as a handler. It is now, when the table and the function are each defined once in the file. That handler looks the item name up in a fixed table and returns when it is missing, which now counts as a check, so it gets no finding.
 
-The five high findings left are real: a client can destroy any instance it names, place an explosion anywhere, buy with an unchecked item name, send a value that breaks a length check, and pass an unchecked payload into item code.
+The four high findings left are real: a client can destroy any instance it names, place an explosion anywhere, send a value that breaks a length check, and pass an unchecked payload into item code.
 
 ## Known false alarms at low severity
 

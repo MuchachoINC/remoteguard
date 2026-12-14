@@ -1,4 +1,4 @@
--- expect: RG003@11 RG001@13
+-- expect: RG003@11:high RG001@13:high
 -- Any instance the client names is destroyed, and a client position places an explosion.
 local allowed = {}
 

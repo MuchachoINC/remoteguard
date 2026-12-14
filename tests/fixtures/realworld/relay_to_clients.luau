@@ -1,4 +1,4 @@
--- expect: RG001@7 RG005@6
+-- expect: RG001@7:high RG005@6:medium
 -- A client table is relayed to every other client without any checks.
 local Players = game:GetService("Players")
 local remote = ReplicatedStorage.ParticleRemote

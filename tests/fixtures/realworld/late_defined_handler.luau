@@ -1,4 +1,4 @@
--- expect: RG001@15
+-- expect: RG001@15:high
 -- A shop module binds its remote in Init, before the handler is defined below.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 

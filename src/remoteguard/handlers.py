@@ -395,20 +395,40 @@ def _visible_function(name: str, scopes: list[_Scope]) -> int | None:
 
 
 def _field_functions(nc: list[Token]) -> dict[str, int]:
-    """`function A.b(` definitions anywhere in the file, by name; a name defined twice is dropped."""
+    """`function A.b(` definitions anywhere in the file, by name.
+
+    A name is kept only when it is unambiguous: the field is defined once in any form
+    (`function A.b`, `function A:b`, `A.b = ...`) and its table name `A` is declared once.
+    """
     found: dict[str, int] = {}
-    twice: set[str] = set()
+    defined: dict[str, int] = {}
+    declared: dict[str, int] = {}
     for i, tok in enumerate(nc):
         spend()
-        if not _is(tok, "function") or i + 1 >= len(nc) or nc[i + 1].kind != "name":
+        if tok.kind != "name":
             continue
-        name, p = _name_chain(nc, i + 1)
-        if "." not in name or p >= len(nc) or not _is(nc[p], "("):
+        prev = nc[i - 1] if i else None
+        if prev is not None and (_is(prev, "local") or (_is(prev, "function") and i >= 2 and _is(nc[i - 2], "local"))):
+            declared[tok.value] = declared.get(tok.value, 0) + 1
+        if prev is not None and prev.kind == "op" and prev.value in (".", ":"):
             continue
-        if name in found:
-            twice.add(name)
-        found[name] = i
-    return {name: f for name, f in found.items() if name not in twice}
+        name, p = _name_chain(nc, i)
+        if "." not in name and not (p < len(nc) and _is(nc[p], ":")):
+            if p < len(nc) and _is(nc[p], "=") and not (prev is not None and _is(prev, "local")):
+                declared[name] = declared.get(name, 0) + 1
+            continue
+        if p + 1 < len(nc) and _is(nc[p], ":") and nc[p + 1].kind == "name":
+            name, p = name + "." + nc[p + 1].value, p + 2
+        is_def = prev is not None and _is(prev, "function")
+        if is_def or (p < len(nc) and _is(nc[p], "=")):
+            defined[name] = defined.get(name, 0) + 1
+            colon = any(_is(t, ":") for t in nc[i:p])
+            if is_def and not colon and p < len(nc) and _is(nc[p], "("):
+                found[name] = i - 1  # a colon method would receive the player as self
+    return {
+        name: f for name, f in found.items()
+        if defined.get(name) == 1 and declared.get(name.partition(".")[0], 0) <= 1
+    }
 
 
 def _name_chain(nc: list[Token], p: int) -> tuple[str, int]:
