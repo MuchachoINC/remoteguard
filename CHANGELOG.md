@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-14)
 
 - Checked accuracy on eight open-source Roblox projects (docs/accuracy.md) and fixed what it found: `Instance.new` parent arguments are now a medium RG003 instead of RG004, `if x then` truthiness tests no longer count as RG001 uses, attribute reads on a client Instance are a medium RG003 instead of high, and `remote.OnServerInvoke = Module.fn` finds `fn` when it is defined once further down the file.
 - Added an experimental in-browser checker in `web/` (Pyodide). It is built in CI but not published yet.
