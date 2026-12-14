@@ -124,6 +124,32 @@ REPORTED = {
             return v + 1
         end
         """,
+    "swap_reassign_after_nil_chain": """\
+        r.OnServerInvoke = function(player, v, w)
+            if not v then
+                return
+            elseif typeof(v) ~= "number" then
+                return
+            end
+            v, w = w, v
+            return v + 1
+        end
+        """,
+    "loop_reassigns_after_use": """\
+        r.OnServerInvoke = function(player, v, w)
+            if typeof(v) == "number" then
+                print("ok")
+            else
+                return
+            end
+            local total = 0
+            for i = 1, 3 do
+                total += v + 1
+                v = w
+            end
+            return total
+        end
+        """,
 }
 
 
@@ -225,6 +251,53 @@ CLEAN = {
             end
         end
         """,
+    "logged_after_dotted_name_line": """\
+        r.OnServerInvoke = function(player, v)
+            if typeof(v) == "number" then
+                return 1
+            else
+                local label = script.Name
+                warn(v + 1)
+                return 2
+            end
+        end
+        """,
+    "multi_target_reassign_after_chain": """\
+        r.OnServerInvoke = function(player, v, w)
+            if typeof(v) == "number" then
+                print("ok")
+            else
+                return
+            end
+            local label
+            label, v = "x", w
+            return v + 1
+        end
+        """,
+    "loop_without_reassign": """\
+        r.OnServerInvoke = function(player, v, w)
+            if typeof(v) == "number" then
+                print("ok")
+            else
+                return
+            end
+            for i = 1, 3 do
+                w = v + 1
+            end
+            return w
+        end
+        """,
+    "field_targets_are_not_reassign": """\
+        r.OnServerInvoke = function(player, v, w)
+            if typeof(v) == "number" then
+                print("ok")
+            else
+                return
+            end
+            w.count, w.last = 1, 2
+            return v + 1
+        end
+        """,
 }
 
 
@@ -236,3 +309,13 @@ def test_reported(name):
 @pytest.mark.parametrize("name", sorted(CLEAN))
 def test_clean(name):
     assert rg001(CLEAN[name]) == []
+
+
+def test_many_uses_in_then_part_stay_cheap():
+    body = "\n".join("        print(v + %d)" % n for n in range(380))
+    src = (
+        "r.OnServerInvoke = function(player, v)\n"
+        '    if typeof(v) == "number" then\n' + body + "\n"
+        "    else\n        return\n    end\nend\n"
+    )
+    assert rg001(src) == []
