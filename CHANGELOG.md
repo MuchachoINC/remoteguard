@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- The GitHub Action takes a `baseline` input, so a game with existing findings can gate only on new ones. The file must be inside the checkout.
+- The GitHub Action takes a `baseline` input, so a game with existing findings can fail CI only on findings not recorded in it. The file must be inside the checkout.
 - RG001 checks a few exact if-chain shapes more closely. Every other shape keeps the earlier answer. A use in the `else` of a plain `if typeof(x) == "T"` is reported, and so is a use in an `elseif` whose conditions don't mention `x`. A chain of plain checks such as `if not x then return elseif typeof(x) ~= "number" then return end`, and `if typeof(x) == "number" then ... else return end`, now covers the code after it, in the same block, until the value is assigned again. A part counts as exiting only when its last statement is `return` or `error(...)`. A use inside `print`, `warn` or `error`, or one where the type is also read elsewhere, keeps the earlier answer.
 
 ## 0.2.0 (2026-12-14)

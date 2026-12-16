@@ -65,7 +65,7 @@ runs:
             echo "::error::The baseline must be a file inside the checkout."
             exit 2
           fi
-          baseline_args=(--baseline "$SCAN_BASELINE")
+          baseline_args=("--baseline=$SCAN_BASELINE")
         fi
         report_dir="$(mktemp -d "$RUNNER_TEMP/remoteguard.XXXXXX")"
         report="$report_dir/findings.sarif"
