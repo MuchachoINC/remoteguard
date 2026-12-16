@@ -180,7 +180,7 @@ remoteguard scan ./src --write-baseline remoteguard-baseline.json
           baseline: "remoteguard-baseline.json"
 ```
 
-The baseline must be a file inside the checkout. Only findings that are not in it are reported and fail the job.
+The baseline must be a file inside the checkout. Only findings that are not in it are reported, and those at or above `fail-on` fail the job. Strict mode still fails the job when an input could not be fully checked.
 
 Config, baselines and inline suppressions can hide findings. Review changes to those inputs in pull requests. The action provides lint feedback alongside code review.
 

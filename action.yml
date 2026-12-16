@@ -58,12 +58,14 @@ runs:
       run: |
         baseline_args=()
         if [[ -n "$SCAN_BASELINE" ]]; then
-          workspace="$(realpath -e -- "$GITHUB_WORKSPACE")"
-          if ! baseline_file="$(realpath -e -- "$SCAN_BASELINE")" || [[ "$baseline_file" != "$workspace"/* ]] || [[ ! -f "$baseline_file" ]]; then
+          if ! python -I -c 'import os, pathlib, sys
+        root = pathlib.Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True)
+        path = pathlib.Path(os.environ["SCAN_BASELINE"]).resolve(strict=True)
+        sys.exit(0 if path.is_file() and path.is_relative_to(root) and path != root else 1)' 2>/dev/null; then
             echo "::error::The baseline must be a file inside the checkout."
             exit 2
           fi
-          baseline_args=(--baseline "$baseline_file")
+          baseline_args=(--baseline "$SCAN_BASELINE")
         fi
         report_dir="$(mktemp -d "$RUNNER_TEMP/remoteguard.XXXXXX")"
         report="$report_dir/findings.sarif"
