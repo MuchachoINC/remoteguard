@@ -169,6 +169,19 @@ jobs:
 
 To upload SARIF to GitHub code scanning, set `upload-sarif: "true"` and grant the job `security-events: write` where code scanning is enabled. The action also exposes the local report path as `sarif-file`.
 
+To adopt the action in a game that already has findings, record them once from the repository root with the same path the action scans, commit the file, and pass it as `baseline` (available in the next release after v0.2.0):
+
+```
+remoteguard scan ./src --write-baseline remoteguard-baseline.json
+```
+
+```yaml
+          path: "./src"
+          baseline: "remoteguard-baseline.json"
+```
+
+The baseline must be a file inside the checkout. Only findings that are not in it are reported, and those at or above `fail-on` fail the job. Strict mode still fails the job when an input could not be fully checked. A baseline matches findings by rule, file, remote and code line, so a new copy of an already recorded finding in the same file is hidden too.
+
 Config, baselines and inline suppressions can hide findings. Review changes to those inputs in pull requests. The action provides lint feedback alongside code review.
 
 ## Rules
