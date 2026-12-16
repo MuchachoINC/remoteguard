@@ -13,6 +13,9 @@ inputs:
   fail-on:
     description: Lowest severity that fails the scan.
     default: "high"
+  baseline:
+    description: Baseline file inside the checkout, written with --write-baseline against the same path. Findings recorded in it are not reported.
+    default: ""
   upload-sarif:
     description: Upload findings to enabled GitHub code scanning.
     default: "false"
@@ -33,7 +36,7 @@ runs:
         REMOTEGUARD_WHEEL_SHA256: ${{ inputs.wheel-sha256 }}
       run: |
         if [[ ! "$REMOTEGUARD_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+)?$ ]]; then
-          echo "::error::Supply an exact RemoteGuard version, such as 0.1.0."
+          echo "::error::Supply an exact RemoteGuard version, such as 0.2.0."
           exit 2
         fi
         if [[ ! "$REMOTEGUARD_WHEEL_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
@@ -51,13 +54,23 @@ runs:
       env:
         SCAN_PATH: ${{ inputs.path }}
         SCAN_THRESHOLD: ${{ inputs.fail-on }}
+        SCAN_BASELINE: ${{ inputs.baseline }}
       run: |
+        baseline_args=()
+        if [[ -n "$SCAN_BASELINE" ]]; then
+          workspace="$(realpath -e -- "$GITHUB_WORKSPACE")"
+          if ! baseline_file="$(realpath -e -- "$SCAN_BASELINE")" || [[ "$baseline_file" != "$workspace"/* ]] || [[ ! -f "$baseline_file" ]]; then
+            echo "::error::The baseline must be a file inside the checkout."
+            exit 2
+          fi
+          baseline_args=(--baseline "$baseline_file")
+        fi
         report_dir="$(mktemp -d "$RUNNER_TEMP/remoteguard.XXXXXX")"
         report="$report_dir/findings.sarif"
         status=0
         python -I -m remoteguard scan --format sarif --strict \
           --fail-on "$SCAN_THRESHOLD" --sarif-root "$GITHUB_WORKSPACE" --output "$report" \
-          -- "$SCAN_PATH" || status=$?
+          "${baseline_args[@]}" -- "$SCAN_PATH" || status=$?
         if [[ "$status" -gt 1 ]]; then
           exit "$status"
         fi
