@@ -17,7 +17,15 @@ _BASELINE_BYTES = 5_000_000
 
 def fingerprint(finding: Finding) -> str:
     # Finding paths are already slash-separated; a backslash is part of a POSIX file name.
-    path = finding.path
+    return _digest(finding, finding.path)
+
+
+def _legacy_fingerprint(finding: Finding) -> str:
+    # Version 1 baselines were written with backslashes turned into slashes.
+    return _digest(finding, finding.path.replace("\\", "/"))
+
+
+def _digest(finding: Finding, path: str) -> str:
     snippet = " ".join(finding.snippet.split())
     key = f"{finding.rule}|{path}|{finding.remote}|{snippet}"
     return sha256(key.encode("utf-8")).hexdigest()
@@ -51,6 +59,10 @@ def apply_baseline(findings: Iterable[Finding], baseline: dict[str, int | None])
     kept = []
     for finding in findings:
         key = fingerprint(finding)
+        if key not in remaining and "\\" in finding.path:
+            legacy = _legacy_fingerprint(finding)
+            if legacy in remaining and remaining[legacy] is None:
+                key = legacy
         if key not in remaining:
             kept.append(finding)
         elif remaining[key] is None:

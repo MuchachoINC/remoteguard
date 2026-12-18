@@ -60,6 +60,19 @@ def test_version_1_baseline_still_covers_every_copy(tmp_path):
     assert apply_baseline(copies, load_baseline(path)) == []
 
 
+def test_version_1_baseline_still_covers_a_backslash_file_name(tmp_path):
+    from remoteguard.baseline import apply_baseline, fingerprint, load_baseline, write_baseline
+
+    odd = replace(FINDING, path=r"src\Shop.luau")
+    path = tmp_path / "baseline.json"
+    # A version 1 baseline stored this file under the slash form of its name.
+    path.write_text(json.dumps({"version": 1, "fingerprints": [fingerprint(FINDING)]}), encoding="utf-8")
+    assert apply_baseline([odd], load_baseline(path)) == []
+
+    write_baseline(path, [FINDING])
+    assert apply_baseline([odd], load_baseline(path)) == [odd]
+
+
 def test_empty_baseline_keeps_everything():
     from remoteguard.baseline import apply_baseline
 
