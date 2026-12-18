@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Baselines record how many times each finding occurred (baseline version 2), so a pasted copy of a recorded finding is reported instead of hidden. Version 1 baselines still load and keep covering every copy until they are written again.
+- Baseline fingerprints keep a backslash in a file name as part of the name, so `net\handlers.luau` and `net/handlers.luau` on Linux or macOS no longer share a fingerprint. Paths were already slash-separated on Windows.
 - The GitHub Action takes a `baseline` input, so a game with existing findings can fail CI only on findings not recorded in it. The file must be inside the checkout.
 - RG001 checks a few exact if-chain shapes more closely. Every other shape keeps the earlier answer. A use in the `else` of a plain `if typeof(x) == "T"` is reported, and so is a use in an `elseif` whose conditions don't mention `x`. A chain of plain checks such as `if not x then return elseif typeof(x) ~= "number" then return end`, and `if typeof(x) == "number" then ... else return end`, now covers the code after it, in the same block, until the value is assigned again. A part counts as exiting only when its last statement is `return` or `error(...)`. A use inside `print`, `warn` or `error`, or one where the type is also read elsewhere, keeps the earlier answer.
 
