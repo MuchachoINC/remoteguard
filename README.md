@@ -118,7 +118,7 @@ remoteguard scan . --write-baseline baseline.json
 remoteguard scan . --baseline baseline.json
 ```
 
-The first command records findings after config and inline suppressions. It still uses the usual exit threshold. The second reports and gates on findings absent from the baseline. A fingerprint survives line moves and whitespace changes. Use the same scan root when creating and applying a baseline.
+The first command records findings after config and inline suppressions. It still uses the usual exit threshold. The second reports and gates on findings absent from the baseline. A fingerprint is the rule, file, remote and code line, so it survives line moves and whitespace changes. The baseline also records how many times each fingerprint occurred, so it enforces how many copies there are: a pasted copy of an already recorded finding is still reported. When copies match, report order (file, then line) decides which one is flagged. Baselines written by 0.2.0 or earlier cover every copy until you write them again. Use the same scan root when creating and applying a baseline.
 
 ## pre-commit
 
@@ -180,7 +180,7 @@ remoteguard scan ./src --write-baseline remoteguard-baseline.json
           baseline: "remoteguard-baseline.json"
 ```
 
-The baseline must be a file inside the checkout. Only findings that are not in it are reported, and those at or above `fail-on` fail the job. Strict mode still fails the job when an input could not be fully checked. A baseline matches findings by rule, file, remote and code line, so a new copy of an already recorded finding in the same file is hidden too.
+The baseline must be a file inside the checkout. Only findings that are not in it are reported, and those at or above `fail-on` fail the job. Strict mode still fails the job when an input could not be fully checked. Matching works as described in [Baseline existing findings](#baseline-existing-findings).
 
 Config, baselines and inline suppressions can hide findings. Review changes to those inputs in pull requests. The action provides lint feedback alongside code review.
 

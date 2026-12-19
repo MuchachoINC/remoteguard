@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from remoteguard import __version__
-from remoteguard.baseline import fingerprint, load_baseline, write_baseline
+from remoteguard.baseline import apply_baseline, load_baseline, write_baseline
 from remoteguard.config import SEVERITIES, load_config
 from remoteguard.fileio import destination_entry, is_link, replace_text
 from remoteguard.report import render_json, render_sarif, render_text, terminal_text
@@ -88,11 +88,10 @@ def _scan(args: argparse.Namespace) -> int:
         sourcemap, mapped = load_sourcemap(root, args.rojo_sourcemap, selected_root=selected_target)
     baseline_output, report_output = _check_destinations(args, target, root, sourcemap)
     config = load_config(root)
-    baseline = load_baseline(args.baseline) if args.baseline is not None else set()
+    baseline = load_baseline(args.baseline) if args.baseline is not None else {}
     result = scan_path(target, config, mapped=mapped)
     if baseline:
-        findings = [finding for finding in result.findings if fingerprint(finding) not in baseline]
-        active = replace(result, findings=findings)
+        active = replace(result, findings=apply_baseline(result.findings, baseline))
     else:
         active = result
 

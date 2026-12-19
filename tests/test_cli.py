@@ -126,6 +126,19 @@ def test_baseline_is_applied_before_exit_threshold(tmp_path, capsys):
     assert {row["remote"] for row in rows} == {"Map"}
 
 
+def test_baseline_reports_a_pasted_copy_of_a_recorded_handler(tmp_path, capsys):
+    source = tmp_path / "Menu.luau"
+    source.write_text(HANDLER, encoding="utf-8")
+    baseline = tmp_path / "baseline.json"
+
+    assert main(["scan", str(source), "--write-baseline", str(baseline)]) == 1
+    recorded = len(json.loads(baseline.read_text(encoding="utf-8"))["fingerprints"])
+    capsys.readouterr()
+    source.write_text(HANDLER + "\n" + HANDLER, encoding="utf-8")
+    assert main(["scan", str(source), "--baseline", str(baseline), "--format", "json"]) == 1
+    assert len(json.loads(capsys.readouterr().out)["findings"]) == recorded
+
+
 def test_invalid_config_does_not_create_output(tmp_path, capsys):
     (tmp_path / "remoteguard.toml").write_text('fail_on = "urgent"', encoding="utf-8")
     output = tmp_path / "report.json"
