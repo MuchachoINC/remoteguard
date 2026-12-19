@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- RG001 no longer reports the last operand of an `if` or `elseif` condition joined with `and` or `or`, such as `enabled` in `if ready and enabled then`, because the value is only tested there. A later real use is still reported.
 - Baselines record how many times each finding occurred (baseline version 2), so a pasted copy of a recorded finding is reported instead of hidden. Version 1 baselines still load and keep covering every copy until they are written again. RemoteGuard 0.2.0 and older cannot read version 2, so upgrade a pinned action or pre-commit version before committing a rewritten baseline.
 - Baseline fingerprints keep a backslash in a file name as part of the name, so `net\handlers.luau` and `net/handlers.luau` on Linux or macOS no longer share a fingerprint. Paths were already slash-separated on Windows. Version 1 baselines still match such files the old way.
 - The GitHub Action takes a `baseline` input, so a game with existing findings can fail CI only on findings not recorded in it. The file must be inside the checkout.

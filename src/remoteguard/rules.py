@@ -131,6 +131,8 @@ def _benign(nc: list[Token], u: int) -> bool:
         return True
     if is_op(prev, "if", "elseif", "while") and is_op(nxt, "then", "do", "and", "or"):
         return True  # `if block then` only tests the value; `ready and amount or 1` passes it on
+    if is_op(prev, "and", "or") and is_op(nxt, "then"):
+        return True  # the last operand of an `if`/`elseif` condition is only tested too
     name = _call_of(nc, u)
     return bool(name) and (last_segment(name) in _BENIGN_CALLS or name.startswith(_BENIGN_PREFIXES))
 
