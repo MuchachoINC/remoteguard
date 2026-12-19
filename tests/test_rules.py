@@ -474,3 +474,30 @@ def test_inverted_early_exit_is_not_a_guard():
     assert run(ok) == []
     assert run(src.replace("typeof(v) == 'number'", "not (typeof(v) == 'number')")) == []
     assert run(src.replace("== 'number'", "== 'nil'")) == []
+
+
+def _ready_handler(body: str) -> str:
+    return (
+        "local lastUsed = {}\n"
+        "Remote.OnServerEvent:Connect(function(player, ready, enabled)\n"
+        "  if lastUsed[player] then return end\n" + body + "\nend)\n"
+    )
+
+
+@pytest.mark.parametrize("body", [
+    "  if ready and enabled then print(1) end",
+    "  if ready or enabled then print(1) end",
+    "  if ready then print(1) elseif ready and enabled then print(2) end",
+])
+def test_last_operand_of_an_if_condition_is_only_tested(body):
+    assert [f for f in run(_ready_handler(body)) if f.rule == "RG001"] == []
+
+
+@pytest.mark.parametrize("body, names", [
+    ("  if ready and enabled then x.Value = enabled end", {"enabled"}),
+    ("  for i = 1, ready and enabled do end", {"ready", "enabled"}),
+    ("  local v = ready and enabled", {"ready", "enabled"}),
+])
+def test_values_used_beyond_an_if_test_still_flag(body, names):
+    found = {f.message.split("'")[1] for f in run(_ready_handler(body)) if f.rule == "RG001"}
+    assert found == names
