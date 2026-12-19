@@ -118,7 +118,7 @@ remoteguard scan . --write-baseline baseline.json
 remoteguard scan . --baseline baseline.json
 ```
 
-The first command records findings after config and inline suppressions. It still uses the usual exit threshold. The second reports and gates on findings absent from the baseline. A fingerprint is the rule, file, remote and code line, so it survives line moves and whitespace changes. The baseline also records how many times each fingerprint occurred, so a pasted copy of an already recorded finding is still reported. Baselines written before 0.3.0 cover every copy until you write them again. Use the same scan root when creating and applying a baseline.
+The first command records findings after config and inline suppressions. It still uses the usual exit threshold. The second reports and gates on findings absent from the baseline. A fingerprint is the rule, file, remote and code line, so it survives line moves and whitespace changes. The baseline also records how many times each fingerprint occurred, so it enforces how many copies there are: a pasted copy of an already recorded finding is still reported. When copies match, report order (file, then line) decides which one is flagged. Baselines written by 0.2.0 or earlier cover every copy until you write them again. Use the same scan root when creating and applying a baseline.
 
 ## pre-commit
 

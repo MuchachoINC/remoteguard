@@ -65,10 +65,12 @@ def apply_baseline(findings: Iterable[Finding], baseline: dict[str, int | None])
                 key = legacy
         if key not in remaining:
             kept.append(finding)
-        elif remaining[key] is None:
             continue
-        elif remaining[key] > 0:
-            remaining[key] -= 1
+        left = remaining[key]
+        if left is None:
+            continue
+        if left > 0:
+            remaining[key] = left - 1
         else:
             kept.append(finding)
     return kept
