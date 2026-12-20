@@ -177,7 +177,7 @@ def _rg003(ctx: _Ctx, p: str) -> bool:
 _TYPE_JOINS = (".", "?", "|", "&", "->", "...", "nil", "true", "false")
 
 
-_GENERIC_PREV = ("::", "<", ",", "|", "&", "->", "(", "{", ":")
+_TYPE_ENDS = ("?", ")", "]", "}", ">", "nil", "true", "false")
 
 
 def _cast_end(nc: list[Token], i: int) -> int:
@@ -187,8 +187,9 @@ def _cast_end(nc: list[Token], i: int) -> int:
     while j < len(nc):
         spend()
         tok = nc[j]
-        prev = nc[j - 1]  # `<` opens generics after a name, or a generic function type after an operator
-        if is_op(tok, "(", "[", "{") or (is_op(tok, "<") and (prev.kind == "name" or is_op(prev, *_GENERIC_PREV))):
+        prev = nc[j - 1]  # `<` after a finished type or a literal compares; anywhere else it opens generics
+        generic = is_op(tok, "<") and not (is_op(prev, *_TYPE_ENDS) or prev.kind in ("string", "number"))
+        if is_op(tok, "(", "[", "{") or generic:
             stack.append(tok.value)
         elif is_op(tok, ")", "]", "}"):
             while stack and stack[-1] == "<":
