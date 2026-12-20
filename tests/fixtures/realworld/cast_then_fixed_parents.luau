@@ -1,5 +1,5 @@
 -- expect: none
--- The cast ends at `and`; the parent is one of two server-side parts, never the client value.
+-- The cast ends at `and` or at a comparison; the parent is one of two server-side parts, never the client value.
 local lastFired = {}
 
 PlaceRemote.OnServerEvent:Connect(function(player, flag)
@@ -8,5 +8,6 @@ PlaceRemote.OnServerEvent:Connect(function(player, flag)
 	if typeof(flag) ~= "boolean" then return end
 	local attachment = Instance.new("Attachment", (flag :: boolean and fixedPartA or fixedPartB))
 	local other = Instance.new("Attachment", flag :: boolean and fixedPartA or fixedPartB)
-	attachment.Name = other.Name
+	local third = Instance.new("Attachment", (flag :: any? < 10 and fixedPartA or fixedPartB))
+	attachment.Name = other.Name .. third.Name
 end)

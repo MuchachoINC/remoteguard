@@ -177,7 +177,7 @@ def _rg003(ctx: _Ctx, p: str) -> bool:
 _TYPE_JOINS = (".", "?", "|", "&", "->", "...", "nil", "true", "false")
 
 
-_GENERIC_PREV = ("::", "<", ",", "|", "&", "->", "(", "{", ":", "?")
+_GENERIC_PREV = ("::", "<", ",", "|", "&", "->", "(", "{", ":")
 
 
 def _cast_end(nc: list[Token], i: int) -> int:
