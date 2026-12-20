@@ -182,28 +182,32 @@ _TYPE_ENDS = ("?", ")", "]", "}", ">", "nil", "true", "false")
 
 def _cast_end(nc: list[Token], i: int) -> int:
     """Index of the last token of the type in the cast whose `::` is at nc[i]."""
-    stack: list[str] = []  # open brackets; "<" is a generic argument list
+    stack: list[tuple[str, int]] = []  # open brackets and where; "<" is a generic argument list
     j = i + 1
     while j < len(nc):
         spend()
         tok = nc[j]
-        prev = nc[j - 1]  # `<` after a finished type or a literal compares; anywhere else it opens generics
+        prev = nc[j - 1]  # `<` after a finished type or a literal compares; anywhere else it may open generics
         generic = is_op(tok, "<") and not (is_op(prev, *_TYPE_ENDS) or prev.kind in ("string", "number"))
         if is_op(tok, "(", "[", "{") or generic:
-            stack.append(tok.value)
+            stack.append((tok.value, j))
         elif is_op(tok, ")", "]", "}"):
-            while stack and stack[-1] == "<":
-                stack.pop()  # a `<` left open was a comparison, as in `typeof(a < b)`
+            unclosed = None
+            while stack and stack[-1][0] == "<":
+                unclosed = stack.pop()[1]  # a `<` left open was a comparison, as in `typeof(a < b)`
             if not stack:
-                break
+                # Outside every bracket the comparison ends the type: `x :: number < 10 and a or b`.
+                return (unclosed if unclosed is not None else j) - 1
             stack.pop()
-        elif is_op(tok, ">") and (not stack or stack[-1] == "<"):
+        elif is_op(tok, ">") and (not stack or stack[-1][0] == "<"):
             if not stack:
                 break
             stack.pop()
         elif not stack and not (tok.kind in ("name", "string") or is_op(tok, *_TYPE_JOINS)):
             break  # `,`, `and`, `or`, a comparison: the type is over
         j += 1
+    if stack and stack[0][0] == "<":
+        return stack[0][1] - 1  # never closed, so it compared
     return j - 1
 
 

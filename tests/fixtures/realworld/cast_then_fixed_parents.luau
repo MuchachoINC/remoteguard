@@ -9,5 +9,7 @@ PlaceRemote.OnServerEvent:Connect(function(player, flag)
 	local attachment = Instance.new("Attachment", (flag :: boolean and fixedPartA or fixedPartB))
 	local other = Instance.new("Attachment", flag :: boolean and fixedPartA or fixedPartB)
 	local third = Instance.new("Attachment", (flag :: any? < 10 and fixedPartA or fixedPartB))
-	attachment.Name = other.Name .. third.Name
+	local fourth = Instance.new("Attachment", (flag :: number < 10 and fixedPartA or fixedPartB))
+	local fifth = Instance.new("Attachment", (flag :: any < limit and fixedPartA or fixedPartB))
+	attachment.Name = other.Name .. third.Name .. fourth.Name .. fifth.Name
 end)
