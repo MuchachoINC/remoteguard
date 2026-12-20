@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from remoteguard.guards import check, inline_bound
 from remoteguard.handlers import Handler, _parse_function, match_block_end, spend
 from remoteguard.tokenizer import Token, tokenize
-from remoteguard.tokutil import at, callee, close_paren, enclosing_parens, is_op, last_segment, strip, uses
+from remoteguard.tokutil import at, callee, enclosing_parens, is_op, last_segment, strip, uses
 
 RULES: dict[str, tuple[str, str]] = {
     "RG001": ("high", "Client argument used before a type check"),
@@ -174,21 +174,25 @@ def _rg003(ctx: _Ctx, p: str) -> bool:
     return False  # a medium warning must not hide RG001 for the same value
 
 
+_TYPE_JOINS = (".", "?", "|", "&", "->", "...", "nil", "true", "false")
+
+
 def _cast_end(nc: list[Token], i: int) -> int:
-    """Index of the last token of the `:: Type` cast whose `::` is at nc[i]."""
+    """Index of the last token of the type in the cast whose `::` is at nc[i]."""
     depth = 0
     j = i + 1
     while j < len(nc):
         spend()
         tok = nc[j]
-        if is_op(tok, "(", "[", "{"):
+        prev = nc[j - 1]
+        if is_op(tok, "(", "[", "{") or (is_op(tok, "<") and prev.kind == "name"):
             depth += 1
-        elif is_op(tok, ")", "]", "}"):
+        elif is_op(tok, ")", "]", "}", ">"):
             if depth == 0:
                 break
             depth -= 1
-        elif depth == 0 and is_op(tok, ","):
-            break
+        elif depth == 0 and not (tok.kind in ("name", "string") or is_op(tok, *_TYPE_JOINS)):
+            break  # `,`, `and`, `or`, a comparison: the type is over
         j += 1
     return j - 1
 
@@ -196,12 +200,15 @@ def _cast_end(nc: list[Token], i: int) -> int:
 def _new_instance_parent(nc: list[Token], u: int) -> bool:
     """nc[u] is the whole second argument of `Instance.new(class, parent)`, allowing
     grouping parentheses and type casts around it, as in `((parent :: Part))`."""
+    if not is_op(at(nc, u - 1), ",", "("):
+        return False
     lo = hi = u
     while True:
-        if is_op(at(nc, hi + 1), "::"):
+        spend()
+        while is_op(at(nc, hi + 1), "::"):
             hi = _cast_end(nc, hi + 1)
-        if is_op(at(nc, lo - 1), "(") and is_op(at(nc, lo - 2), ",", "(") and is_op(at(nc, hi + 1), ")") \
-                and close_paren(nc, lo - 1) == hi + 1:
+        # A `(` after `,` or `(` groups; the tokens up to hi are balanced, so a `)` next closes it.
+        if is_op(at(nc, lo - 1), "(") and is_op(at(nc, lo - 2), ",", "(") and is_op(at(nc, hi + 1), ")"):
             lo, hi = lo - 1, hi + 1
             continue
         break

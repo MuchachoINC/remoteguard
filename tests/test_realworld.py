@@ -81,6 +81,40 @@ def test_nested_instance_new_calls_stay_within_the_work_limit():
         assert time.monotonic() - started < 20
 
 
+def test_deeply_parenthesised_parents_stay_within_the_work_limit():
+    from remoteguard.config import Config
+    from remoteguard.scan import scan_path
+    import tempfile
+
+    parent = "(" * 100 + "parent" + ")" * 100
+    handler = (
+        "R{i}.OnServerEvent:Connect(function(player, parent)\n"
+        "  if typeof(parent) ~= 'Instance' then return end\n"
+        "  Instance.new('Attachment', " + parent + ")\nend)\n"
+    )
+    src = "".join(handler.replace("{i}", str(i)) for i in range(400))
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "parens.luau"
+        path.write_text(src, encoding="utf-8")
+        result = scan_path(path, Config())
+    assert not result.warnings
+    assert sum(f.rule == "RG003" and f.severity == "medium" for f in result.findings) == 400
+
+
+def test_repeated_casts_outside_a_call_stay_within_the_work_limit():
+    from remoteguard.config import Config
+    from remoteguard.scan import scan_path
+    import tempfile
+
+    casts = "  value = parent :: Instance\n" * 400
+    src = "R.OnServerEvent:Connect(function(player, parent)\n  if typeof(parent) ~= 'Instance' then return end\n" + casts + "end)\n"
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "casts.luau"
+        path.write_text(src, encoding="utf-8")
+        result = scan_path(path, Config())
+    assert not result.warnings
+
+
 def test_many_checked_attribute_reads_stay_within_the_work_limit():
     from remoteguard.config import Config
     from remoteguard.scan import scan_path
