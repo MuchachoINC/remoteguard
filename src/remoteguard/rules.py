@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from remoteguard.guards import check, inline_bound
 from remoteguard.handlers import Handler, _parse_function, match_block_end, spend
 from remoteguard.tokenizer import Token, tokenize
-from remoteguard.tokutil import at, callee, enclosing_parens, is_op, last_segment, strip, uses
+from remoteguard.tokutil import at, callee, close_paren, enclosing_parens, is_op, last_segment, strip, uses
 
 RULES: dict[str, tuple[str, str]] = {
     "RG001": ("high", "Client argument used before a type check"),
@@ -174,12 +174,41 @@ def _rg003(ctx: _Ctx, p: str) -> bool:
     return False  # a medium warning must not hide RG001 for the same value
 
 
+def _cast_end(nc: list[Token], i: int) -> int:
+    """Index of the last token of the `:: Type` cast whose `::` is at nc[i]."""
+    depth = 0
+    j = i + 1
+    while j < len(nc):
+        spend()
+        tok = nc[j]
+        if is_op(tok, "(", "[", "{"):
+            depth += 1
+        elif is_op(tok, ")", "]", "}"):
+            if depth == 0:
+                break
+            depth -= 1
+        elif depth == 0 and is_op(tok, ","):
+            break
+        j += 1
+    return j - 1
+
+
 def _new_instance_parent(nc: list[Token], u: int) -> bool:
-    """nc[u] is the whole second argument of `Instance.new(class, parent)`."""
-    if not (is_op(at(nc, u - 1), ",") and is_op(at(nc, u + 1), ")", "::")):
+    """nc[u] is the whole second argument of `Instance.new(class, parent)`, allowing
+    grouping parentheses and type casts around it, as in `((parent :: Part))`."""
+    lo = hi = u
+    while True:
+        if is_op(at(nc, hi + 1), "::"):
+            hi = _cast_end(nc, hi + 1)
+        if is_op(at(nc, lo - 1), "(") and is_op(at(nc, lo - 2), ",", "(") and is_op(at(nc, hi + 1), ")") \
+                and close_paren(nc, lo - 1) == hi + 1:
+            lo, hi = lo - 1, hi + 1
+            continue
+        break
+    if not (is_op(at(nc, lo - 1), ",") and is_op(at(nc, hi + 1), ")")):
         return False
-    k = next(enclosing_parens(nc, u), None)
-    return k is not None and callee(nc, k) == "Instance.new" and _arg_index_in(nc, k, u) == 1
+    k = next(enclosing_parens(nc, lo), None)
+    return k is not None and callee(nc, k) == "Instance.new" and _arg_index_in(nc, k, lo) == 1
 
 
 def _arg_index(nc: list[Token], u: int) -> int:
