@@ -177,21 +177,30 @@ def _rg003(ctx: _Ctx, p: str) -> bool:
 _TYPE_JOINS = (".", "?", "|", "&", "->", "...", "nil", "true", "false")
 
 
+_GENERIC_PREV = ("::", "<", ",", "|", "&", "->", "(", "{", ":", "?")
+
+
 def _cast_end(nc: list[Token], i: int) -> int:
     """Index of the last token of the type in the cast whose `::` is at nc[i]."""
-    depth = 0
+    stack: list[str] = []  # open brackets; "<" is a generic argument list
     j = i + 1
     while j < len(nc):
         spend()
         tok = nc[j]
-        prev = nc[j - 1]
-        if is_op(tok, "(", "[", "{") or (is_op(tok, "<") and prev.kind == "name"):
-            depth += 1
-        elif is_op(tok, ")", "]", "}", ">"):
-            if depth == 0:
+        prev = nc[j - 1]  # `<` opens generics after a name, or a generic function type after an operator
+        if is_op(tok, "(", "[", "{") or (is_op(tok, "<") and (prev.kind == "name" or is_op(prev, *_GENERIC_PREV))):
+            stack.append(tok.value)
+        elif is_op(tok, ")", "]", "}"):
+            while stack and stack[-1] == "<":
+                stack.pop()  # a `<` left open was a comparison, as in `typeof(a < b)`
+            if not stack:
                 break
-            depth -= 1
-        elif depth == 0 and not (tok.kind in ("name", "string") or is_op(tok, *_TYPE_JOINS)):
+            stack.pop()
+        elif is_op(tok, ">") and (not stack or stack[-1] == "<"):
+            if not stack:
+                break
+            stack.pop()
+        elif not stack and not (tok.kind in ("name", "string") or is_op(tok, *_TYPE_JOINS)):
             break  # `,`, `and`, `or`, a comparison: the type is over
         j += 1
     return j - 1
