@@ -5,7 +5,7 @@ import re
 from functools import lru_cache
 from dataclasses import dataclass
 
-from remoteguard.guards import check, inline_bound
+from remoteguard.guards import check, fixed_tables_for_file, inline_bound, lookup_guarded
 from remoteguard.handlers import Handler, _parse_function, match_block_end, spend
 from remoteguard.tokenizer import Token, tokenize
 from remoteguard.tokutil import at, callee, enclosing_parens, is_op, last_segment, strip, uses
@@ -100,13 +100,14 @@ def functions_for_file(tokens: list[Token]) -> dict:
 
 class _Ctx:
     def __init__(self, handler: Handler, source_lines: list[str], local_functions: dict | None,
-                 tag_services: frozenset[str] | None = None) -> None:
+                 tag_services: frozenset[str] | None = None, fixed_tables: frozenset[str] | None = None) -> None:
         self.h = handler
         self.nc = strip(handler.body)
         self.lines = source_lines
         self.locals = _file_functions("\n".join(source_lines)) if local_functions is None else local_functions
         self.findings: list[Finding] = []
         self.tag_services = tag_services
+        self.fixed_tables = fixed_tables
 
     def add(self, rule: str, line: int, message: str, hint: str, severity: str | None = None) -> None:
         text = self.lines[line - 1].strip() if 0 < line <= len(self.lines) else ""
@@ -183,6 +184,12 @@ def tag_services_for_file(tokens: list[Token]) -> frozenset[str]:
         if j >= 1 and nc[j].kind == "name" and is_op(nc[j - 1], "local"):
             names.add(nc[j].value)
     return frozenset(names)
+
+
+def _fixed_tables(ctx: _Ctx) -> frozenset[str]:
+    if ctx.fixed_tables is None:
+        ctx.fixed_tables = fixed_tables_for_file(tokenize("\n".join(ctx.lines)))
+    return ctx.fixed_tables
 
 
 def _tag_service_names(ctx: _Ctx) -> frozenset[str]:
@@ -339,7 +346,8 @@ def _helper_validates(ctx: _Ctx, u: int) -> bool:
 
 def _rg001(ctx: _Ctx, p: str) -> None:
     nc = ctx.nc
-    bad = [u for u in _unguarded(nc, p) if not _helper_validates(ctx, u)]
+    fixed = _fixed_tables(ctx)
+    bad = [u for u in _unguarded(nc, p) if not _helper_validates(ctx, u) and not lookup_guarded(nc, p, u, fixed)]
     if not bad:
         return
     callees = [_unknown_callee(ctx, u) for u in bad]
@@ -499,9 +507,9 @@ def _rg007(ctx: _Ctx) -> None:
 
 
 def analyze(handler: Handler, source_lines: list[str], *, local_functions: dict | None = None,
-            tag_services: frozenset[str] | None = None) -> list[Finding]:
+            tag_services: frozenset[str] | None = None, fixed_tables: frozenset[str] | None = None) -> list[Finding]:
     spend(max(1, len(handler.params) - 1) * len(handler.body))
-    ctx = _Ctx(handler, source_lines, local_functions, tag_services)
+    ctx = _Ctx(handler, source_lines, local_functions, tag_services, fixed_tables)
     client = handler.params[1:]
     for p in client:
         _rg004(ctx, p)

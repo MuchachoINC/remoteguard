@@ -211,6 +211,41 @@ def test_long_line_of_typed_locals_scans_quickly():
         assert time.monotonic() - started < 10
 
 
+def test_many_fixed_tables_stay_within_the_work_limit():
+    from remoteguard.config import Config
+    from remoteguard.scan import scan_path
+    import tempfile
+
+    tables = "".join(f"local T{i} = {{ a = 1 }}\nlocal v{i} = T{i}.a\n" for i in range(5_000))
+    src = tables + "R.OnServerInvoke = function(player, id)\n  local item = T1[id]\n  if not item then return end\n  return id .. 'x'\nend\n"
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "tables.luau"
+        path.write_text(src, encoding="utf-8")
+        result = scan_path(path, Config())
+    assert not result.warnings
+    assert result.handlers == 1 and not [f for f in result.findings if f.rule == "RG001"]
+
+
+def test_long_lists_of_table_reads_stay_within_the_work_limit():
+    from remoteguard.config import Config
+    from remoteguard.scan import scan_path
+    import tempfile
+
+    reads = ", ".join(['T["Speed"]'] * 3_000)
+    src = (
+        "local T = { Speed = 1 }\nlocal values = { " + reads + " }\n"
+        "R.OnServerInvoke = function(player, id)\n  local item = T[id]\n  if not item then return end\n  return id .. 'x'\nend\n"
+        "S.OnServerEvent:Connect(function(player, amount)\n  store.Value = amount\nend)\n"
+    )
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "reads.luau"
+        path.write_text(src, encoding="utf-8")
+        result = scan_path(path, Config())
+    assert not result.warnings
+    assert result.handlers == 2
+    assert ("RG001", "S") in {(f.rule, f.remote) for f in result.findings}
+
+
 def test_many_checked_attribute_reads_stay_within_the_work_limit():
     from remoteguard.config import Config
     from remoteguard.scan import scan_path
@@ -228,3 +263,19 @@ def test_many_checked_attribute_reads_stay_within_the_work_limit():
         result = scan_path(path, Config())
     assert not result.warnings
     assert ("RG001", "high") in {(f.rule, f.severity) for f in result.findings}
+
+
+
+def test_assignment_check_reads_a_long_line_once():
+    from remoteguard.guards import _assigned_after
+    from remoteguard.tokenizer import tokenize
+    import time
+
+    nc = [t for t in tokenize("print(p); " * 5_000 + "\nx = 1\n") if t.kind != "comment"]
+    start = time.perf_counter()
+    assert not _assigned_after(nc, "p", 0)
+    assert time.perf_counter() - start < 5
+    same_line = [t for t in tokenize("print(p); p = 2\n") if t.kind != "comment"]
+    assert _assigned_after(same_line, "p", 0)
+    field = [t for t in tokenize("print(t.p)\nt.p = 2\n") if t.kind != "comment"]
+    assert not _assigned_after(field, "p", 0)
