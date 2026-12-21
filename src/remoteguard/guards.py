@@ -591,11 +591,11 @@ def fixed_tables_for_file(tokens: list[Token]) -> frozenset[str]:
             spend()
             if is_op(at(nc, i + 1), "["):
                 close = _close_square(nc, i + 1)
-                if close is None or is_op(at(nc, close + 1), "=", "+=", "-=", "*=", "/=", "..=", "%=", "^=", "//="):
+                if close is None or is_op(at(nc, close + 1), *_ASSIGN_OPS) or _in_target_list(nc, close + 1):
                     ok = False
                     break
             elif is_op(at(nc, i + 1), ".") and at(nc, i + 2) is not None and nc[i + 2].kind == "name":
-                if is_op(at(nc, i + 3), "=", "+=", "-=", "*=", "/=", "..=", "%=", "^=", "//="):
+                if is_op(at(nc, i + 3), *_ASSIGN_OPS) or _in_target_list(nc, i + 3):
                     ok = False
                     break
             else:
@@ -605,6 +605,35 @@ def fixed_tables_for_file(tokens: list[Token]) -> frozenset[str]:
         if ok and reads:
             fixed.add(name)
     return frozenset(fixed)
+
+
+def _in_target_list(nc: list[Token], k: int) -> bool:
+    """nc[k] is a comma and the targets after it lead to `=`: `T[k], n = v, 1` writes to T.
+
+    A list too long to follow within 64 tokens counts as a write.
+    """
+    limit = k + 64
+    while is_op(at(nc, k), ","):
+        k += 1
+        depth = 0
+        while k < len(nc):
+            if k > limit:
+                return True
+            spend()
+            tok = nc[k]
+            if is_op(tok, "(", "[", "{"):
+                depth += 1
+            elif is_op(tok, ")", "]", "}"):
+                if depth == 0:
+                    return False
+                depth -= 1
+            elif depth == 0 and is_op(tok, ",", "="):
+                break
+            elif depth == 0 and not (tok.kind == "name" or is_op(tok, ".", ":")
+                                     or (tok.kind == "string" and not is_op(at(nc, k - 1), ","))):
+                return False
+            k += 1
+    return is_op(at(nc, k), "=")
 
 
 def _close_square(nc: list[Token], k: int) -> int | None:

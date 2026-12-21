@@ -226,6 +226,26 @@ def test_many_fixed_tables_stay_within_the_work_limit():
     assert result.handlers == 1 and not [f for f in result.findings if f.rule == "RG001"]
 
 
+def test_long_lists_of_table_reads_stay_within_the_work_limit():
+    from remoteguard.config import Config
+    from remoteguard.scan import scan_path
+    import tempfile
+
+    reads = ", ".join(['T["Speed"]'] * 3_000)
+    src = (
+        "local T = { Speed = 1 }\nlocal values = { " + reads + " }\n"
+        "R.OnServerInvoke = function(player, id)\n  local item = T[id]\n  if not item then return end\n  return id .. 'x'\nend\n"
+        "S.OnServerEvent:Connect(function(player, amount)\n  store.Value = amount\nend)\n"
+    )
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "reads.luau"
+        path.write_text(src, encoding="utf-8")
+        result = scan_path(path, Config())
+    assert not result.warnings
+    assert result.handlers == 2
+    assert ("RG001", "S") in {(f.rule, f.remote) for f in result.findings}
+
+
 def test_many_checked_attribute_reads_stay_within_the_work_limit():
     from remoteguard.config import Config
     from remoteguard.scan import scan_path

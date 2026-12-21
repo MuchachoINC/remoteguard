@@ -1,4 +1,4 @@
--- expect: RG001@20:high RG001@28:high RG001@36:high RG001@44:high RG001@52:high RG001@60:high RG001@68:high RG001@77:high RG001@85:high RG001@95:high RG001@104:high RG001@112:high RG001@122:high
+-- expect: RG001@24:high RG001@32:high RG001@40:high RG001@48:high RG001@56:high RG001@64:high RG001@72:high RG001@81:high RG001@89:high RG001@99:high RG001@108:high RG001@116:high RG001@126:high RG001@134:high RG001@142:high
 -- Lookups that do not prove the value is one of a fixed table's string keys keep RG001.
 local ITEMS = { Speed = { cost = 10 }, Jump = { cost = 20 } }
 local OPEN = { Speed = true }
@@ -11,6 +11,10 @@ register(PASSED)
 local SHADOWED = { Speed = 1 }
 local function helper(SHADOWED) return SHADOWED end
 local EMPTY = {}
+local LISTED = { Speed = 1 }
+LISTED[key], count = value, 1 -- a write as the first of several targets
+local DOTTED = { Speed = 1 }
+DOTTED.Jump, count = 1, 2
 
 OpenRemote.OnServerInvoke = function(player, itemId)
 	local item = OPEN[itemId]
@@ -118,6 +122,22 @@ NestedRemote.OnServerInvoke = function(player, itemId)
 		if not item then
 			return false
 		end
+	end
+	return player:GetAttribute(itemId .. "Purchases")
+end
+
+ListedRemote.OnServerInvoke = function(player, itemId)
+	local item = LISTED[itemId]
+	if not item then
+		return false
+	end
+	return player:GetAttribute(itemId .. "Purchases")
+end
+
+DottedRemote.OnServerInvoke = function(player, itemId)
+	local item = DOTTED[itemId]
+	if not item then
+		return false
 	end
 	return player:GetAttribute(itemId .. "Purchases")
 end
