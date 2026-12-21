@@ -149,7 +149,7 @@ def _unknown_callee(ctx: _Ctx, u: int) -> str | None:
 
 _TAG_SERVICE = "CollectionService"
 _TAG_SERVICE_ALIAS = re.compile(
-    r"""\blocal\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=\n]*)?=\s*game\s*(?::\s*GetService\s*\(\s*["']CollectionService["']\s*\)|\.\s*CollectionService\b)""")
+    r"""\blocal\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=\n]*)?=\s*game\s*(?::\s*GetService\s*\(\s*["']CollectionService["']\s*\)|\.\s*CollectionService\b)(?!\s*(?:[.\[]|:(?!:)))""")  # nothing chained after the service
 
 
 def _tag_service_names(ctx: _Ctx) -> frozenset[str]:
