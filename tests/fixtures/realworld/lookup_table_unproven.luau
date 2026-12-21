@@ -1,4 +1,4 @@
--- expect: RG001@24:high RG001@32:high RG001@40:high RG001@48:high RG001@56:high RG001@64:high RG001@72:high RG001@81:high RG001@89:high RG001@99:high RG001@108:high RG001@116:high RG001@126:high RG001@134:high RG001@142:high
+-- expect: RG001@24:high RG001@32:high RG001@40:high RG001@48:high RG001@56:high RG001@64:high RG001@72:high RG001@81:high RG001@89:high RG001@99:high RG001@108:high RG001@116:high RG001@126:high RG001@134:high RG001@142:high RG001@153:high
 -- Lookups that do not prove the value is one of a fixed table's string keys keep RG001.
 local ITEMS = { Speed = { cost = 10 }, Jump = { cost = 20 } }
 local OPEN = { Speed = true }
@@ -136,6 +136,17 @@ end
 
 DottedRemote.OnServerInvoke = function(player, itemId)
 	local item = DOTTED[itemId]
+	if not item then
+		return false
+	end
+	return player:GetAttribute(itemId .. "Purchases")
+end
+
+local GENERIC = { Speed = 1 }
+GENERIC[1], getBox<<number>>(0).value = true, 0 -- a write before a generic call target
+
+GenericRemote.OnServerInvoke = function(player, itemId)
+	local item = GENERIC[itemId]
 	if not item then
 		return false
 	end

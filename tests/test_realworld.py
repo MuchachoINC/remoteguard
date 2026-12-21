@@ -263,3 +263,19 @@ def test_many_checked_attribute_reads_stay_within_the_work_limit():
         result = scan_path(path, Config())
     assert not result.warnings
     assert ("RG001", "high") in {(f.rule, f.severity) for f in result.findings}
+
+
+
+def test_assignment_check_reads_a_long_line_once():
+    from remoteguard.guards import _assigned_after
+    from remoteguard.tokenizer import tokenize
+    import time
+
+    nc = [t for t in tokenize("print(p); " * 5_000 + "\nx = 1\n") if t.kind != "comment"]
+    start = time.perf_counter()
+    assert not _assigned_after(nc, "p", 0)
+    assert time.perf_counter() - start < 5
+    same_line = [t for t in tokenize("print(p); p = 2\n") if t.kind != "comment"]
+    assert _assigned_after(same_line, "p", 0)
+    field = [t for t in tokenize("print(t.p)\nt.p = 2\n") if t.kind != "comment"]
+    assert not _assigned_after(field, "p", 0)

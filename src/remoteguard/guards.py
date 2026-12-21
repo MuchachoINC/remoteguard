@@ -370,16 +370,18 @@ _ASSIGN_OPS = ("=", "+=", "-=", "*=", "/=", "..=", "%=", "^=", "//=")
 
 
 def _assigned_after(nc: list[Token], p: str, i: int) -> bool:
-    """Loosely: p appears left of an assignment token on the same line, anywhere from nc[i] on."""
-    for x in range(i, len(nc)):
+    """Loosely: p appears left of an assignment token on the same line, anywhere from nc[i] on.
+
+    Reads backwards once, so a long line costs one pass rather than one per use of p.
+    """
+    assigned_line = None
+    for x in range(len(nc) - 1, i - 1, -1):
         tok = nc[x]
-        if tok.value != p or tok.kind != "name" or is_op(at(nc, x - 1), ".", ":"):
-            continue
-        y = x + 1
-        while y < len(nc) and nc[y].line == tok.line:
-            if is_op(nc[y], *_ASSIGN_OPS):
-                return True
-            y += 1
+        if is_op(tok, *_ASSIGN_OPS):
+            assigned_line = tok.line
+        elif (tok.line == assigned_line and tok.value == p and tok.kind == "name"
+              and not is_op(at(nc, x - 1), ".", ":")):
+            return True
     return False
 
 
@@ -629,7 +631,7 @@ def _in_target_list(nc: list[Token], k: int) -> bool:
                 depth -= 1
             elif depth == 0 and is_op(tok, ",", "="):
                 break
-            elif depth == 0 and not (tok.kind == "name" or is_op(tok, ".", ":")
+            elif depth == 0 and not (tok.kind == "name" or is_op(tok, ".", ":", "<", ">", "<<", ">>")
                                      or (tok.kind == "string" and not is_op(at(nc, k - 1), ","))):
                 return False
             k += 1
