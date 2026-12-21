@@ -146,13 +146,24 @@ def _unknown_callee(ctx: _Ctx, u: int) -> str | None:
 
 # --- RG003 / RG001 -------------------------------------------------------------------
 
+def _service_tag_read(nc: list[Token], u: int) -> str | None:
+    """Method name when nc[u] is the object in `CollectionService:HasTag(obj, ...)` or `:GetTags(obj)`."""
+    if not (is_op(at(nc, u - 1), "(") and is_op(at(nc, u + 1), ",", ")", "::")):
+        return None  # only the whole first argument, with or without a cast
+    method = at(nc, u - 2)
+    if method is None or method.kind != "name" or method.value not in ("HasTag", "GetTags") or not is_op(at(nc, u - 3), ":"):
+        return None
+    return method.value
+
+
 def _rg003(ctx: _Ctx, p: str) -> bool:
     nc = ctx.nc
     weak: tuple[int, str] | None = None  # first medium finding, kept in case no high one follows
     for u in uses(nc, p):
         nxt = at(nc, u + 2)
         member = is_op(at(nc, u + 1), ".", ":") and nxt is not None and nxt.value in _INSTANCE_MEMBERS
-        read = is_op(at(nc, u + 1), ":") and nxt is not None and nxt.value in _INSTANCE_READS
+        read = nxt.value if is_op(at(nc, u + 1), ":") and nxt is not None and nxt.value in _INSTANCE_READS else None
+        read = read or _service_tag_read(nc, u)
         parent = _new_instance_parent(nc, u)
         if not (member or read or parent) or (weak and not member) or check(nc, p, u, "instance"):
             continue
@@ -161,12 +172,12 @@ def _rg003(ctx: _Ctx, p: str) -> bool:
                     f"Check {p}:IsA(...) and {p}:IsDescendantOf(...) before using it.")
             return True
         if weak is None:
-            weak = (u, "read" if read else "parent")
+            weak = (u, read or "")
     if weak is None:
         return False
-    u, what = weak
-    if what == "read":
-        ctx.add("RG003", nc[u].line, f"Client-supplied '{p}' is read with {nc[u + 2].value}() without an ownership or class check, so the client chooses which object's data the server trusts.",
+    u, read = weak
+    if read:
+        ctx.add("RG003", nc[u].line, f"Client-supplied '{p}' is read with {read}() without an ownership or class check, so the client chooses which object's data the server trusts.",
                 f"Check {p}:IsA(...) and {p}:IsDescendantOf(...) before trusting what it reports.", "medium")
     else:
         ctx.add("RG003", nc[u].line, f"Client-supplied '{p}' is the parent of a new Instance without an ownership or class check, so the client chooses where it goes.",
