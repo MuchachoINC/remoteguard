@@ -71,6 +71,9 @@ def test_late_binding_skips_ambiguous_tables_and_fields():
         "function M.buy(player, amount)" + body + "local hooks = { reset = function() g(); M = {} end }\n",
         "local M = {}\nfunction M.init()\n  R.OnServerInvoke = M.buy\nend\n"
         "function M.buy(player, amount)" + body + "local hooks = { function() if x then a, M = 1, {} end end }\n",
+        # An if-expression in a table has no `end`, so the table still closes at its brace.
+        "local M = {}\nfunction M.init()\n  R.OnServerInvoke = M.buy\nend\n"
+        "function M.buy(player, amount)" + body + "x = { v = if a then 1 else 2 }\ng(); M = {}\n",
     ):
         assert _handlers(src) == [], src
 
@@ -86,6 +89,8 @@ def test_late_binding_survives_table_keys_and_other_string_keys():
         "local t = {}\nt[\"buy\"] = other\n",  # a different table
         "M[\"buy.extra\"] = other\n",  # a literal key with a dot is not the field
         "local hooks = { run = function() for _, v in t do f(v) end end, M = M }\n",
+        "local opts = { v = if a then 1 else 2, M = M }\n",
+        "local opts = { run = function() local v = if a then 1 else 2 end, M = M }\n",
     ):
         found = _handlers(start + tail)
         assert [h.remote for h in found] == ["R"], tail

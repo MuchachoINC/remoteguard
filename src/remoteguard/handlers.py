@@ -414,7 +414,13 @@ def _field_functions(nc: list[Token]) -> dict[str, int]:
         if tok.kind == "op" and tok.value in ("(", "[", "{"):
             brackets.append(tok.value)
         elif tok.kind == "op" and tok.value in (")", "]", "}") and brackets:
+            while len(brackets) > 1 and brackets[-1] == "do":
+                brackets.pop()  # a level left open by malformed code ends with its bracket
             brackets.pop()
+        elif tok.kind == "keyword" and tok.value == "if" and (
+            (brackets and brackets[-1] != "do") or _is_expr_if(nc[i - 1] if i else None)
+        ):
+            pass  # `if a then b else c` used as a value has no `end`
         elif tok.kind == "keyword" and tok.value in ("function", "if", "do", "repeat"):
             # `while`/`for` open their block with `do`; a function body inside a table is not the table
             brackets.append("do")
