@@ -174,12 +174,62 @@ def _rg003(ctx: _Ctx, p: str) -> bool:
     return False  # a medium warning must not hide RG001 for the same value
 
 
+_TYPE_JOINS = (".", "?", "|", "&", "->", "...", "nil", "true", "false")
+
+
+_TYPE_ENDS = ("?", ")", "]", "}", ">", "nil", "true", "false")
+
+
+def _cast_end(nc: list[Token], i: int) -> int:
+    """Index of the last token of the type in the cast whose `::` is at nc[i]."""
+    stack: list[tuple[str, int]] = []  # open brackets and where; "<" is a generic argument list
+    j = i + 1
+    while j < len(nc):
+        spend()
+        tok = nc[j]
+        prev = nc[j - 1]  # `<` after a finished type or a literal compares; anywhere else it may open generics
+        generic = is_op(tok, "<") and not (is_op(prev, *_TYPE_ENDS) or prev.kind in ("string", "number"))
+        if is_op(tok, "(", "[", "{") or generic:
+            stack.append((tok.value, j))
+        elif is_op(tok, ")", "]", "}"):
+            unclosed = None
+            while stack and stack[-1][0] == "<":
+                unclosed = stack.pop()[1]  # a `<` left open was a comparison, as in `typeof(a < b)`
+            if not stack:
+                # Outside every bracket the comparison ends the type: `x :: number < 10 and a or b`.
+                return (unclosed if unclosed is not None else j) - 1
+            stack.pop()
+        elif is_op(tok, ">") and (not stack or stack[-1][0] == "<"):
+            if not stack:
+                break
+            stack.pop()
+        elif not stack and not (tok.kind in ("name", "string") or is_op(tok, *_TYPE_JOINS)):
+            break  # `,`, `and`, `or`, a comparison: the type is over
+        j += 1
+    if stack and stack[0][0] == "<":
+        return stack[0][1] - 1  # never closed, so it compared
+    return j - 1
+
+
 def _new_instance_parent(nc: list[Token], u: int) -> bool:
-    """nc[u] is the whole second argument of `Instance.new(class, parent)`."""
-    if not (is_op(at(nc, u - 1), ",") and is_op(at(nc, u + 1), ")", "::")):
+    """nc[u] is the whole second argument of `Instance.new(class, parent)`, allowing
+    grouping parentheses and type casts around it, as in `((parent :: Part))`."""
+    if not is_op(at(nc, u - 1), ",", "("):
         return False
-    k = next(enclosing_parens(nc, u), None)
-    return k is not None and callee(nc, k) == "Instance.new" and _arg_index_in(nc, k, u) == 1
+    lo = hi = u
+    while True:
+        spend()
+        while is_op(at(nc, hi + 1), "::"):
+            hi = _cast_end(nc, hi + 1)
+        # A `(` after `,` or `(` groups; the tokens up to hi are balanced, so a `)` next closes it.
+        if is_op(at(nc, lo - 1), "(") and is_op(at(nc, lo - 2), ",", "(") and is_op(at(nc, hi + 1), ")"):
+            lo, hi = lo - 1, hi + 1
+            continue
+        break
+    if not (is_op(at(nc, lo - 1), ",") and is_op(at(nc, hi + 1), ")")):
+        return False
+    k = next(enclosing_parens(nc, lo), None)
+    return k is not None and callee(nc, k) == "Instance.new" and _arg_index_in(nc, k, lo) == 1
 
 
 def _arg_index(nc: list[Token], u: int) -> int:
