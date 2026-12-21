@@ -215,16 +215,14 @@ def _if_statements(nc: list[Token]) -> list[tuple[int, int]]:
     """(if index, its `then`) for every `if` statement with a `then`."""
     spend(len(nc))
     found = []
-    for i in range(len(nc)):
-        if stmt_if(nc, i):
-            then = next(
-                (j for j in range(i + 1, len(nc)) if nc[j].value == "then" and nc[j].kind == "keyword"),
-                None,
-            )
-            if then is not None:
-                spend(then - i)
-                found.append((i, then))
-    return found
+    then = None  # the nearest `then` after i; reading backwards finds it without searching again
+    for i in range(len(nc) - 1, -1, -1):
+        if nc[i].value == "then" and nc[i].kind == "keyword":
+            then = i
+        elif then is not None and stmt_if(nc, i):
+            spend(then - i)
+            found.append((i, then))
+    return found[::-1]
 
 
 def _if_guard(nc: list[Token], p: str, u: int, kind: str) -> bool:
@@ -233,10 +231,9 @@ def _if_guard(nc: list[Token], p: str, u: int, kind: str) -> bool:
         if i >= u:
             break
         spend(4)  # each earlier `if` is looked at again for every use, so charge it
-        cond = nc[i + 1 : then]
         key = ("pred", i, p, kind)
         if key not in table:
-            table[key] = _pred(cond, p, kind)
+            table[key] = _pred(nc[i + 1 : then], p, kind)
         if not table[key]:
             if kind == "type" and u > then and _plain_chain_guards(nc, p, u, i, then):
                 return True
@@ -245,10 +242,10 @@ def _if_guard(nc: list[Token], p: str, u: int, kind: str) -> bool:
             return True  # the use is inside the guard condition itself
         end = _cached(nc, ("end", i), lambda: match_block_end(nc, i))
         if u < end:
-            if kind == "type" and _plain(cond, p) == "==" and _outside_positive_part(nc, p, u, i, then, end):
+            if kind == "type" and _plain_cond(nc, i, then, p) == "==" and _outside_positive_part(nc, p, u, i, then, end):
                 continue  # `else` / unrelated `elseif` of `if typeof(x) == "T"`: x was not checked there
             return True  # wrapped by the guard, or on its failure path
-        if _cached(nc, ("rejects", i, p, kind), lambda: _rejects(cond, p, kind) and (
+        if _cached(nc, ("rejects", i, p, kind), lambda: _rejects(nc[i + 1 : then], p, kind) and (
             _has_exit(nc, then + 1, end) or _assigns(nc, then + 1, end, p)
         )):
             return True
@@ -276,6 +273,12 @@ def _plain(cond: list[Token], p: str) -> str | None:
     ):
         return "nil"
     return None
+
+
+def _plain_cond(nc: list[Token], i: int, then: int, p: str) -> str | None:
+    """_plain for the condition of the `if` at nc[i]. Every plain check has at most 6 tokens, so
+    a longer condition is answered without copying it for every use of p."""
+    return _plain(nc[i + 1 : then], p) if then - i <= 7 else None
 
 
 _parts_cache: list[tuple[list[Token], dict]] = []  # (token list, facts about it), newest first
@@ -427,7 +430,7 @@ def _plain_chain_guards(nc: list[Token], p: str, u: int, i: int, then: int) -> b
     `if typeof(p) == "T" then ... else return end`. The use must sit in the same block
     as the `if` (or deeper), and p must not be assigned again in between.
     """
-    if _plain(nc[i + 1 : then], p) is None:
+    if _plain_cond(nc, i, then, p) is None:
         return False  # cheap: the first condition must already be a plain check of p
     table = _table(nc)
     key = ("chain", i, p)
@@ -473,6 +476,7 @@ def _outside_positive_part(nc: list[Token], p: str, u: int, i: int, then: int, e
     parts = _parts(nc, i, then, end)
     if parts is None or len(parts) < 2 or not parts[1][0] <= u < end:
         return False  # u is in the `then` part (or the conditions): nothing to change
+    spend(len(parts))
     for n, (c0, c1, b0, b1) in enumerate(parts):
         if b0 <= u < b1 and n > 0:
             if c0 == c1:

@@ -337,3 +337,25 @@ def test_enclosing_parens_matches_a_backward_scan():
         nc = [t for t in tokenize(src) if t.kind != "comment"]
         for u in range(len(nc) + 1):
             assert list(enclosing_parens(nc, u)) == backward(nc, u), (src, u)
+
+
+@pytest.mark.parametrize("body", [
+    "\n".join("  if p end" for _ in range(12_000)),
+    "  if " + " and ".join(["p"] * 20_000) + " then return end\n" + "\n".join("  foo(p)" for _ in range(3_000)),
+    '  if typeof(p) == "number" then foo(p)\n'
+    + "\n".join(f"  elseif x == {i} then foo(1)" for i in range(8_000))
+    + "\n  else\n" + "\n".join("    foo(p)" for _ in range(8_000)) + "\n  end",
+], ids=["if-without-then", "long-condition", "long-elseif-chain"])
+def test_pathological_if_shapes_stop_quickly(body):
+    from remoteguard.config import Config
+    from remoteguard.scan import scan_path
+    import tempfile
+    import time
+
+    src = "R.OnServerEvent:Connect(function(player, p)\n" + body + "\nend)\n"
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "shapes.luau"
+        path.write_text(src, encoding="utf-8")
+        start = time.perf_counter()
+        scan_path(path, Config())
+        assert time.perf_counter() - start < 10

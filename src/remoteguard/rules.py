@@ -402,6 +402,7 @@ def _sink(nc: list[Token], u: int) -> str | None:
     for j in range(u - 1, -1, -1):
         if nc[j].line != nc[u].line:
             break
+        spend()  # reads back along the line, once per use: a very long line is charged
         if is_op(nc[j], "=", "+=", "-="):
             lhs = at(nc, j - 1)
             if lhs is None or lhs.kind != "name" or is_op(at(nc, j - 2), "local"):
@@ -419,6 +420,7 @@ def _alias(nc: list[Token], u: int) -> tuple[str, int] | None:
     for j in range(u - 1, -1, -1):
         if nc[j].line != nc[u].line:
             break
+        spend()  # reads back along the line, once per use: a very long line is charged
         if is_op(nc[j], "=") and nc[j - 1].kind == "name" and is_op(at(nc, j - 2), "local"):
             end = j + 1
             while end < len(nc) and nc[end].line == nc[u].line:
