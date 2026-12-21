@@ -34,7 +34,7 @@ def test_baseline_round_trip_leaves_new_finding(tmp_path):
     other = replace(FINDING, remote="Trade")
     write_baseline(path, [FINDING, other, FINDING])
     raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw == {"version": 2, "fingerprints": sorted([fingerprint(FINDING)] * 2 + [fingerprint(other)])}
+    assert raw == {"version": 2, "fingerprints": {fingerprint(FINDING): 2, fingerprint(other): 1}}
 
     previous = load_baseline(path)
     moved = replace(FINDING, line=20)
@@ -73,6 +73,36 @@ def test_version_1_baseline_still_covers_a_backslash_file_name(tmp_path):
     assert apply_baseline([odd], load_baseline(path)) == [odd]
 
 
+def test_version_2_list_baseline_counts_repeats(tmp_path):
+    from remoteguard.baseline import apply_baseline, fingerprint, load_baseline
+
+    path = tmp_path / "baseline.json"
+    # Development builds between 0.2.0 and 0.3.0 repeated a fingerprint once per finding.
+    path.write_text(json.dumps({"version": 2, "fingerprints": [fingerprint(FINDING)] * 2}), encoding="utf-8")
+    copies = [replace(FINDING, line=line) for line in (2, 9, 14)]
+    assert apply_baseline(copies, load_baseline(path)) == copies[2:]
+
+
+def test_baseline_size_follows_distinct_findings_not_copies(tmp_path):
+    from remoteguard.baseline import apply_baseline, load_baseline, write_baseline
+
+    path = tmp_path / "baseline.json"
+    copies = [FINDING] * 100_000  # as a list, this passed the 5,000,000 byte limit
+    write_baseline(path, copies)
+    assert path.stat().st_size < 200
+    assert apply_baseline(copies + [FINDING], load_baseline(path)) == [FINDING]
+
+
+def test_baseline_fits_as_many_distinct_findings_as_the_list_form(tmp_path):
+    from remoteguard.baseline import load_baseline, write_baseline
+
+    path = tmp_path / "baseline.json"
+    distinct = [replace(FINDING, remote=f"Remote{number}") for number in range(69_000)]
+    write_baseline(path, distinct)  # the list form held 69,444 entries within the limit
+    assert len(load_baseline(path)) == 69_000
+    assert path.read_text(encoding="utf-8").count("\n") == 69_000 + 5
+
+
 def test_empty_baseline_keeps_everything():
     from remoteguard.baseline import apply_baseline
 
@@ -81,7 +111,14 @@ def test_empty_baseline_keeps_everything():
 
 @pytest.mark.parametrize("body", ["[", "[]", '{"version": true, "fingerprints": []}',
                                    '{"version": 1, "fingerprints": ["bad"]}',
-                                   '{"version": 3, "fingerprints": []}'])
+                                   '{"version": 3, "fingerprints": []}',
+                                   '{"version": 1, "fingerprints": {"%s": 1}}' % ("a" * 64),
+                                   '{"version": 2, "fingerprints": {"bad": 1}}',
+                                   '{"version": 2, "fingerprints": {"%s": 0}}' % ("a" * 64),
+                                   '{"version": 2, "fingerprints": {"%s": true}}' % ("a" * 64),
+                                   '{"version": 2, "fingerprints": {"%s": 1.5}}' % ("a" * 64),
+                                   '{"version": 2, "fingerprints": {"%s": 1, "%s": 2}}' % ("a" * 64, "a" * 64),
+                                   '{"version": 2, "version": 1, "fingerprints": []}'])
 def test_invalid_baseline_fails_with_path(tmp_path, body):
     from remoteguard.baseline import load_baseline
 

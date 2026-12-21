@@ -132,7 +132,7 @@ def test_baseline_reports_a_pasted_copy_of_a_recorded_handler(tmp_path, capsys):
     baseline = tmp_path / "baseline.json"
 
     assert main(["scan", str(source), "--write-baseline", str(baseline)]) == 1
-    recorded = len(json.loads(baseline.read_text(encoding="utf-8"))["fingerprints"])
+    recorded = sum(json.loads(baseline.read_text(encoding="utf-8"))["fingerprints"].values())
     capsys.readouterr()
     source.write_text(HANDLER + "\n" + HANDLER, encoding="utf-8")
     assert main(["scan", str(source), "--baseline", str(baseline), "--format", "json"]) == 1
