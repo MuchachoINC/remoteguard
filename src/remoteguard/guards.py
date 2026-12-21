@@ -158,69 +158,96 @@ def _is_validator(nc: list[Token], k: int) -> bool:
     return k >= 2 and is_op(nc[k - 1], ".") and nc[k - 2].value == "t"
 
 
+def _cached(nc: list[Token], key: tuple, build):
+    """A fact about nc worked out once per token list (see _table)."""
+    table = _table(nc)
+    if key not in table:
+        table[key] = build()
+    return table[key]
+
+
+def _calls_named(nc: list[Token], test) -> list[tuple[int, int]]:
+    """(name index, closing paren) for every `name(...)` call in nc whose name passes test."""
+    spend(len(nc))
+    found = []
+    for k in range(len(nc)):
+        if nc[k].kind == "name" and is_op(at(nc, k + 1), "(") and test(nc, k):
+            found.append((k, close_paren(nc, k + 1)))
+    return found
+
+
 def _helper_guard(nc: list[Token], p: str, u: int) -> bool:
-    for k in range(u):
-        if (
-            nc[k].kind != "name"
-            or not is_op(at(nc, k + 1), "(")
-            or not _is_validator(nc, k)
-        ):
-            continue
-        end = close_paren(nc, k + 1)
-        spend(end - k)
-        if end != u and any(
-            t.value == p
-            and t.kind in ("name", "op")
-            and not is_op(at(nc, i - 1), ".", ":")
-            for i, t in enumerate(nc[k + 2 : end], k + 2)
-        ):
+    def build() -> list[tuple[int, int]]:
+        calls = _cached(nc, ("validators",), lambda: _calls_named(nc, _is_validator))
+        kept = []
+        for k, end in calls:
+            spend(end - k)
+            if any(
+                t.value == p and t.kind in ("name", "op") and not is_op(at(nc, i - 1), ".", ":")
+                for i, t in enumerate(nc[k + 2 : end], k + 2)
+            ):
+                kept.append((k, end))
+        return kept
+
+    for k, end in _cached(nc, ("helper", p), build):
+        spend()
+        if k >= u:
+            break
+        if end != u:
             return True
     return False
 
 
 def _assert_guard(nc: list[Token], p: str, u: int, kind: str) -> bool:
-    for k in range(u):
-        if (
-            nc[k].value == "assert"
-            and nc[k].kind == "name"
-            and is_op(at(nc, k + 1), "(")
-        ):
-            end = close_paren(nc, k + 1)
-            if _pred(nc[k + 2 : end], p, kind):
-                return True
+    def build() -> list[int]:
+        calls = _cached(nc, ("asserts",), lambda: _calls_named(nc, lambda n, k: n[k].value == "assert"))
+        return [k for k, end in calls if _pred(nc[k + 2 : end], p, kind)]
+
+    for k in _cached(nc, ("assert", p, kind), build):
+        spend()
+        if k >= u:
+            break
+        return True
     return False
 
 
+def _if_statements(nc: list[Token]) -> list[tuple[int, int]]:
+    """(if index, its `then`) for every `if` statement with a `then`."""
+    spend(len(nc))
+    found = []
+    then = None  # the nearest `then` after i; reading backwards finds it without searching again
+    for i in range(len(nc) - 1, -1, -1):
+        if nc[i].value == "then" and nc[i].kind == "keyword":
+            then = i
+        elif then is not None and stmt_if(nc, i):
+            spend(then - i)
+            found.append((i, then))
+    return found[::-1]
+
+
 def _if_guard(nc: list[Token], p: str, u: int, kind: str) -> bool:
-    for i in range(u):
-        if not stmt_if(nc, i):
-            continue
-        spend(len(nc) - i)
-        then = next(
-            (
-                j
-                for j in range(i + 1, len(nc))
-                if nc[j].value == "then" and nc[j].kind == "keyword"
-            ),
-            None,
-        )
-        if then is None:
-            continue
-        cond = nc[i + 1 : then]
-        if not _pred(cond, p, kind):
+    table = _table(nc)
+    for i, then in _cached(nc, ("ifs",), lambda: _if_statements(nc)):
+        if i >= u:
+            break
+        spend(4)  # each earlier `if` is looked at again for every use, so charge it
+        key = ("pred", i, p, kind)
+        if key not in table:
+            table[key] = _pred(nc[i + 1 : then], p, kind)
+        if not table[key]:
             if kind == "type" and u > then and _plain_chain_guards(nc, p, u, i, then):
                 return True
             continue
         if u < then:
             return True  # the use is inside the guard condition itself
-        end = match_block_end(nc, i)
+        end = _cached(nc, ("end", i), lambda: match_block_end(nc, i))
         if u < end:
-            if kind == "type" and _plain(cond, p) == "==" and _outside_positive_part(nc, p, u, i, then, end):
+            if kind == "type" and _plain_cond(nc, i, then, p) == "==" and _outside_positive_part(nc, p, u, i, then, end):
                 continue  # `else` / unrelated `elseif` of `if typeof(x) == "T"`: x was not checked there
             return True  # wrapped by the guard, or on its failure path
-        if _rejects(cond, p, kind) and (
+        if _cached(nc, ("rejects", i, p, kind), lambda: _rejects(nc[i + 1 : then], p, kind) and (
             _has_exit(nc, then + 1, end) or _assigns(nc, then + 1, end, p)
-        ):
+        )):
             return True
         if kind == "type" and _plain_chain_guards(nc, p, u, i, then):
             return True
@@ -248,15 +275,26 @@ def _plain(cond: list[Token], p: str) -> str | None:
     return None
 
 
-_parts_cache: tuple = (None, {})  # (token list, facts about it); replaced whole, never shared
+def _plain_cond(nc: list[Token], i: int, then: int, p: str) -> str | None:
+    """_plain for the condition of the `if` at nc[i]. Every plain check has at most 6 tokens, so
+    a longer condition is answered without copying it for every use of p."""
+    return _plain(nc[i + 1 : then], p) if then - i <= 7 else None
+
+
+_parts_cache: list[tuple[list[Token], dict]] = []  # (token list, facts about it), newest first
 
 
 def _table(nc: list[Token]) -> dict:
-    global _parts_cache
-    seen, table = _parts_cache
-    if seen is not nc:
-        table = {}
-        _parts_cache = (nc, table)
+    """Facts about one token list. A few recent lists are kept, so a rule that looks at a
+    helper's body in the middle of a handler does not throw the handler's facts away."""
+    for n, (seen, table) in enumerate(_parts_cache):
+        if seen is nc:
+            if n:
+                _parts_cache.insert(0, _parts_cache.pop(n))
+            return table
+    table = {}
+    _parts_cache.insert(0, (nc, table))
+    del _parts_cache[4:]
     return table
 
 
@@ -392,7 +430,7 @@ def _plain_chain_guards(nc: list[Token], p: str, u: int, i: int, then: int) -> b
     `if typeof(p) == "T" then ... else return end`. The use must sit in the same block
     as the `if` (or deeper), and p must not be assigned again in between.
     """
-    if _plain(nc[i + 1 : then], p) is None:
+    if _plain_cond(nc, i, then, p) is None:
         return False  # cheap: the first condition must already be a plain check of p
     table = _table(nc)
     key = ("chain", i, p)
@@ -438,6 +476,7 @@ def _outside_positive_part(nc: list[Token], p: str, u: int, i: int, then: int, e
     parts = _parts(nc, i, then, end)
     if parts is None or len(parts) < 2 or not parts[1][0] <= u < end:
         return False  # u is in the `then` part (or the conditions): nothing to change
+    spend(len(parts))
     for n, (c0, c1, b0, b1) in enumerate(parts):
         if b0 <= u < b1 and n > 0:
             if c0 == c1:
@@ -472,13 +511,27 @@ def _reassign_guard(nc: list[Token], p: str, u: int, kind: str) -> bool:
         if kind == "bound"
         else _CONVERT_FUNCS if kind == "type" else frozenset()
     )
-    for k in range(u):
-        if nc[k].value == p and is_op(at(nc, k + 1), "=") and stmt_start(nc, k):
-            line = nc[k].line
-            spend(len(nc) - k)
-            rhs = [t for t in nc[k + 2 :] if t.line == line]
-            if any(t.value in funcs for t in rhs):
-                return True
+
+    def build() -> list[int]:
+        spend(len(nc))
+        kept = []
+        for k in range(len(nc)):
+            if nc[k].value == p and is_op(at(nc, k + 1), "=") and stmt_start(nc, k):
+                line = nc[k].line
+                j = k + 2
+                while j < len(nc) and nc[j].line == line:
+                    spend()
+                    if nc[j].value in funcs:
+                        kept.append(k)
+                        break
+                    j += 1
+        return kept
+
+    for k in _cached(nc, ("reassign", p, kind), build):
+        spend()
+        if k >= u:
+            break
+        return True
     return False
 
 
@@ -491,8 +544,9 @@ def inline_bound(nc: list[Token], u: int) -> bool:
 
 
 def check(nc: list[Token], p: str, u: int, kind: str) -> bool:
-    """Guard check on a comment-free token list."""
-    spend(4 * u)
+    """Guard check on a comment-free token list. Facts about nc are worked out once, so
+    checking every use of p costs about one pass over the handler, not one per use."""
+    spend()
     return (
         _helper_guard(nc, p, u)
         or _assert_guard(nc, p, u, kind)
