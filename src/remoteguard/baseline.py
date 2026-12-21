@@ -31,26 +31,37 @@ def _digest(finding: Finding, path: str) -> str:
     return sha256(key.encode("utf-8")).hexdigest()
 
 
+def _no_duplicate_keys(pairs: list[tuple[str, object]]) -> dict:
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("a key is repeated")
+    return data
+
+
 def load_baseline(path: Path) -> dict[str, int | None]:
     """Map each recorded fingerprint to how many findings it covers.
 
     Version 1 files kept one entry per fingerprint, so their entries (None) cover every
-    matching finding. Version 2 files repeat a fingerprint once per recorded finding.
+    matching finding. Version 2 files map each fingerprint to its count; a list that
+    repeats a fingerprint once per finding is read the same way.
     """
     try:
-        data = json.loads(read_regular(path, _BASELINE_BYTES).decode("utf-8"))
+        data = json.loads(read_regular(path, _BASELINE_BYTES).decode("utf-8"), object_pairs_hook=_no_duplicate_keys)
         if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] not in (1, 2):
             raise ValueError("expected a version 1 or 2 baseline")
         values = data.get("fingerprints")
-        if not isinstance(values, list) or not all(
+        counted = isinstance(values, dict) and data["version"] == 2
+        if not (isinstance(values, list) or counted) or not all(
             isinstance(value, str) and _HEX_DIGEST.fullmatch(value) for value in values
         ):
             raise ValueError("expected SHA-256 fingerprints")
+        if counted and not all(type(count) is int and count > 0 for count in values.values()):
+            raise ValueError("expected a positive count for each fingerprint")
     except (ValueError, RecursionError) as exc:
         raise ValueError(f"{path}: {exc}") from exc
     if data["version"] == 1:
         return dict.fromkeys(values)
-    return dict(Counter(values))
+    return dict(values) if counted else dict(Counter(values))
 
 
 def apply_baseline(findings: Iterable[Finding], baseline: dict[str, int | None]) -> list[Finding]:
@@ -77,7 +88,8 @@ def apply_baseline(findings: Iterable[Finding], baseline: dict[str, int | None])
 
 
 def write_baseline(path: Path, findings: Iterable[Finding]) -> None:
-    data = {"version": 2, "fingerprints": sorted(fingerprint(finding) for finding in findings)}
+    counts = Counter(fingerprint(finding) for finding in findings)
+    data = {"version": 2, "fingerprints": dict(sorted(counts.items()))}
     text = json.dumps(data, indent=2) + "\n"
     if len(text) > _BASELINE_BYTES:
         raise ValueError(f"{path}: baseline size exceeds {_BASELINE_BYTES:,} bytes")
