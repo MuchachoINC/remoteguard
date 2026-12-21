@@ -517,14 +517,9 @@ def _reassign_guard(nc: list[Token], p: str, u: int, kind: str) -> bool:
         kept = []
         for k in range(len(nc)):
             if nc[k].value == p and is_op(at(nc, k + 1), "=") and stmt_start(nc, k):
-                line = nc[k].line
-                j = k + 2
-                while j < len(nc) and nc[j].line == line:
-                    spend()
-                    if nc[j].value in funcs:
-                        kept.append(k)
-                        break
-                    j += 1
+                end = _rhs_end(nc, k + 2)
+                if any(nc[j].value in funcs for j in range(k + 2, end)):
+                    kept.append(k)
         return kept
 
     for k in _cached(nc, ("reassign", p, kind), build):
@@ -533,6 +528,43 @@ def _reassign_guard(nc: list[Token], p: str, u: int, kind: str) -> bool:
             break
         return True
     return False
+
+
+_VALUE_ENDS = frozenset({")", "]", "}"})
+_STATEMENT_KW = frozenset({"local", "if", "for", "while", "repeat", "return", "do", "end", "break",
+                           "continue", "else", "elseif", "until", "then"})
+
+
+def _rhs_end(nc: list[Token], a: int) -> int:
+    """Index just past the expression that starts at nc[a], within its line: it ends at `;`, at a
+    statement keyword, or where a name follows a finished value with no operator between, as in
+    `p = p + 1 wallet.balance = p`."""
+    line = nc[a - 1].line if a > 0 else 0
+    depth = 0
+    if_expr = False  # `p = if c then tostring(p) else ""`: its then/else belong to the value
+    j = a
+    while j < len(nc) and nc[j].line == line:
+        spend()
+        tok, prev = nc[j], nc[j - 1]
+        if tok.kind == "keyword" and tok.value == "if" and (j == a or prev.kind in ("op", "keyword")):
+            if_expr = True
+        elif if_expr and tok.kind == "keyword" and tok.value in ("then", "else", "elseif"):
+            pass
+        elif is_op(tok, "(", "[", "{"):
+            depth += 1
+        elif is_op(tok, ")", "]", "}"):
+            depth -= 1
+            if depth < 0:
+                break
+        elif depth == 0 and j > a:
+            if is_op(tok, ";", ",") or (tok.kind == "keyword" and tok.value in _STATEMENT_KW):
+                break
+            prev_ends = prev.kind in ("name", "number", "string") or is_op(prev, *_VALUE_ENDS) or (
+                prev.kind == "keyword" and prev.value in ("nil", "true", "false"))
+            if tok.kind == "name" and prev_ends:
+                break
+        j += 1
+    return j
 
 
 def inline_bound(nc: list[Token], u: int) -> bool:
