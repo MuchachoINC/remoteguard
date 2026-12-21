@@ -530,7 +530,7 @@ def _reassign_guard(nc: list[Token], p: str, u: int, kind: str) -> bool:
     return False
 
 
-_VALUE_ENDS = frozenset({")", "]", "}"})
+_VALUE_ENDS = frozenset({")", "]", "}", "...", "nil", "true", "false"})
 _STATEMENT_KW = frozenset({"local", "if", "for", "while", "repeat", "return", "do", "end", "break",
                            "continue", "else", "elseif", "until", "then"})
 
@@ -546,7 +546,8 @@ def _rhs_end(nc: list[Token], a: int) -> int:
     while j < len(nc) and nc[j].line == line:
         spend()
         tok, prev = nc[j], nc[j - 1]
-        if tok.kind == "keyword" and tok.value == "if" and (j == a or prev.kind in ("op", "keyword")):
+        prev_ends = j > a and (prev.kind in ("name", "number", "string") or is_op(prev, *_VALUE_ENDS))
+        if tok.kind == "keyword" and tok.value == "if" and not prev_ends:
             if_expr = True
         elif if_expr and tok.kind == "keyword" and tok.value in ("then", "else", "elseif"):
             pass
@@ -559,8 +560,6 @@ def _rhs_end(nc: list[Token], a: int) -> int:
         elif depth == 0 and j > a:
             if is_op(tok, ";", ",") or (tok.kind == "keyword" and tok.value in _STATEMENT_KW):
                 break
-            prev_ends = prev.kind in ("name", "number", "string") or is_op(prev, *_VALUE_ENDS) or (
-                prev.kind == "keyword" and prev.value in ("nil", "true", "false"))
             if tok.kind == "name" and prev_ends:
                 break
         j += 1
