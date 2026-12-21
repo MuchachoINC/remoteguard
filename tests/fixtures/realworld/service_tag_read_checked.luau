@@ -23,7 +23,7 @@ TagRemote.OnServerEvent:Connect(function(player, tag)
 	if CollectionService:HasTag(workspace.Vault, tag) then
 		rewards.list(player, tag)
 	end
-	if vault:HasTag(tag) or door:HasTag(tag) or workspace.Vault:HasTag(tag) or player:HasTag(tag :: string) or player.Character:HasTag(tag) then
+	if Knit.GetService("CollectionService"):HasTag(tag) or Knit:GetService("CollectionService"):HasTag(tag, 1) or vault:HasTag(tag) or door:HasTag(tag) or workspace.Vault:HasTag(tag) or player:HasTag(tag :: string) or player.Character:HasTag(tag) then
 		rewards.list(player, profile:HasTag(tag, true), data:GetTags(tag), self.CollectionService:HasTag(tag, 1))
 	end
 end)
