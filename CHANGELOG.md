@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Findings below an `if` statement that follows a generic type or `...` are no longer lost. An `if` right after `local function helper(): Array<number>`, `local list: Array<number>` or `local a, b = ...` was read as an `if` expression, so the handler seemed to end early and nothing after that point was checked.
+- Three checks no longer count as guards when they check something else: a logger call such as `Log.error("bad")` does not stop the handler, `item.price > 5` does not bound a parameter named `price`, and `table.find(LIST, item.id)` does not check a parameter named `id`.
 - Handlers are read correctly when a parameter type is `typeof(function(e) return e > 1 end)`; the `>` used to end the parameter list early. A file that stops before a handler's closing `end` keeps its last token.
 - Knit signals named `OnServerInvoke` are checked, and one named `OnServerEvent` is reported under its full name.
 - An annotated local that only stands before a Knit service's assignment, such as `local cached: (Cache?)` above `Registry.Shop = Knit.CreateService {}`, is no longer taken for the service.

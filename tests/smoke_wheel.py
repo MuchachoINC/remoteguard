@@ -10,6 +10,26 @@ import sys
 import tempfile
 
 
+UNCHECKED = """local remote = game.ReplicatedStorage.Remotes.GiveCoins
+remote.OnServerEvent:Connect(function(player, amount)
+	player.leaderstats.Coins.Value += amount
+end)
+"""
+CHECKED = """local remote = game.ReplicatedStorage.Remotes.GiveCoins
+local last = {}
+remote.OnServerEvent:Connect(function(player, amount)
+	if typeof(amount) ~= "number" or amount ~= amount or amount < 1 or amount > 10 then
+		return
+	end
+	if last[player] and os.clock() - last[player] < 1 then
+		return
+	end
+	last[player] = os.clock()
+	player.leaderstats.Coins.Value += amount
+end)
+"""
+
+
 def run(command, workdir, *, expect=0):
     environment = {key: value for key, value in os.environ.items()
                    if key.upper() not in {"PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE"}}
@@ -17,6 +37,33 @@ def run(command, workdir, *, expect=0):
     if result.returncode != expect:
         raise SystemExit(f"Expected exit {expect}, got {result.returncode}\n{result.stdout}{result.stderr}")
     return result.stdout
+
+
+def journey(command: str, root: Path) -> None:
+    """What a new user does: scan, record what is there, add a remote, then fix it."""
+    game = root / "journey"
+    game.mkdir()
+    (game / "Coins.server.luau").write_text(UNCHECKED, encoding="utf-8")
+
+    def rules(*options, expect):
+        report = json.loads(run([command, "scan", ".", "--strict", "--format", "json", *options], game, expect=expect))
+        return {(item["path"], item["line"], item["rule"]) for item in report["findings"]}
+
+    def check(step, found, wanted):
+        if found != wanted:
+            raise SystemExit(f"{step}: expected {sorted(wanted)}, got {sorted(found)}")
+
+    old = {("Coins.server.luau", 3, "RG001"), ("Coins.server.luau", 3, "RG002"), ("Coins.server.luau", 2, "RG005")}
+    check("First scan", rules(expect=1), old)
+    check("Recording a baseline", rules("--write-baseline", "baseline.json", expect=1), old)
+    check("Scan with the baseline", rules("--baseline", "baseline.json", expect=0), set())
+    (game / "Gems.server.luau").write_text(UNCHECKED, encoding="utf-8")
+    new = {("Gems.server.luau", line, rule) for _, line, rule in old}
+    check("Adding an unchecked remote", rules("--baseline", "baseline.json", expect=1), new)
+    (game / "Gems.server.luau").write_text(CHECKED, encoding="utf-8")
+    check("Fixing the new remote", rules("--baseline", "baseline.json", expect=0), set())
+    (game / "Coins.server.luau").write_text(CHECKED, encoding="utf-8")
+    check("Fixing everything", rules(expect=0), set())
 
 
 def smoke(dist: Path) -> None:
@@ -69,7 +116,8 @@ def smoke(dist: Path) -> None:
         report = json.loads(run(args, workspace, expect=2))
         if report["coverage"]["Server.luau"] != "skipped: file unavailable":
             raise SystemExit("Installed command did not report the missing mapped file")
-        print(f"RemoteGuard {version} passed clean offline installation, Rojo coverage, and strict scan checks.")
+        journey(command, root)
+        print(f"RemoteGuard {version} passed clean offline installation, Rojo coverage, strict scan and first-use checks.")
 
 
 if __name__ == "__main__":
