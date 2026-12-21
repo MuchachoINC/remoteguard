@@ -90,7 +90,8 @@ def apply_baseline(findings: Iterable[Finding], baseline: dict[str, int | None])
 def write_baseline(path: Path, findings: Iterable[Finding]) -> None:
     counts = Counter(fingerprint(finding) for finding in findings)
     data = {"version": 2, "fingerprints": dict(sorted(counts.items()))}
-    text = json.dumps(data, indent=2) + "\n"
+    # One entry per line keeps diffs readable; no indent keeps an entry shorter than the old list form.
+    text = json.dumps(data, indent=0) + "\n"
     if len(text) > _BASELINE_BYTES:
         raise ValueError(f"{path}: baseline size exceeds {_BASELINE_BYTES:,} bytes")
     replace_text(path, text)

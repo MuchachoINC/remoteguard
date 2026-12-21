@@ -93,6 +93,16 @@ def test_baseline_size_follows_distinct_findings_not_copies(tmp_path):
     assert apply_baseline(copies + [FINDING], load_baseline(path)) == [FINDING]
 
 
+def test_baseline_fits_as_many_distinct_findings_as_the_list_form(tmp_path):
+    from remoteguard.baseline import load_baseline, write_baseline
+
+    path = tmp_path / "baseline.json"
+    distinct = [replace(FINDING, remote=f"Remote{number}") for number in range(69_000)]
+    write_baseline(path, distinct)  # the list form held 69,444 entries within the limit
+    assert len(load_baseline(path)) == 69_000
+    assert path.read_text(encoding="utf-8").count("\n") == 69_000 + 5
+
+
 def test_empty_baseline_keeps_everything():
     from remoteguard.baseline import apply_baseline
 
