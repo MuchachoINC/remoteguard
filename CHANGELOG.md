@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A `tostring`, `tonumber`, `math.clamp`, `math.min` or `math.max` counts as converting or bounding a reassigned value only inside that assignment. Before, one later on the same line, as in `amount = amount + 1; wallet.balance = amount; local cap = math.clamp(0, 0, 10)`, hid RG001 or RG002.
 - Handlers that read the same value hundreds of times are now checked in full instead of being skipped with the analysis budget warning. The guard checks work out each handler's checks once rather than rereading the handler for every use, so 1,000 reads of a value take about as long as 20 did before. A handler with thousands of separate `if` checks of one value can still reach the budget.
 - RG003 reports a client-chosen parent with a fallback, `Instance.new("Part", parent or workspace)`, including with casts or parentheses around it. The fallback only applies when the client sends nothing, so the client still chooses the parent. `workspace or parent` stays quiet, since that parent is never used.
 - RG001 trusts a lookup in a fixed table: `local item = ITEMS[id]` followed directly by `if not item then return end` (or `item == nil`) covers later uses of `id` in the same block, when `ITEMS` is a local built with only string keys and is only ever read by key. Writing to the table, passing it on, a metatable, a positional or computed key, or any statement between the lookup and the check keeps the finding.
