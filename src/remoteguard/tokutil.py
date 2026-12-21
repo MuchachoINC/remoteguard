@@ -35,18 +35,50 @@ def close_paren(nc: list[Token], k: int) -> int:
     return len(nc) - 1
 
 
+_PARENT_CACHE: list[tuple[list[Token], list[int]]] = []  # a few recent token lists
+
+
+def _paren_parents(nc: list[Token]) -> list[int]:
+    """For each index, the innermost unclosed `(` before it (-1 for none), built in one pass."""
+    for seen, parents in _PARENT_CACHE:
+        if seen is nc and len(parents) == len(nc):
+            return parents
+    spend(len(nc))
+    parents = [-1] * len(nc)
+    stack: list[int] = []
+    for i, tok in enumerate(nc):
+        parents[i] = stack[-1] if stack else -1
+        if is_op(tok, "("):
+            stack.append(i)
+        elif is_op(tok, ")") and stack:
+            stack.pop()
+    _PARENT_CACHE.insert(0, (nc, parents))
+    del _PARENT_CACHE[8:]
+    return parents
+
+
 def enclosing_parens(nc: list[Token], u: int):
     """Yield the index of every `(` that encloses token u, innermost first."""
-    depth = 0
-    for k in range(u - 1, -1, -1):
+    if u <= 0:
+        return
+    parents = _paren_parents(nc)
+    k = parents[min(u, len(nc) - 1)] if u < len(nc) else _last_open(nc, parents)
+    while k >= 0:
         spend()
-        if is_op(nc[k], ")"):
-            depth += 1
-        elif is_op(nc[k], "("):
-            if depth == 0:
-                yield k
-            else:
-                depth -= 1
+        yield k
+        k = parents[k]
+
+
+def _last_open(nc: list[Token], parents: list[int]) -> int:
+    """The innermost `(` still open after the last token."""
+    last = len(nc) - 1
+    tok = nc[last]
+    if is_op(tok, "("):
+        return last
+    if is_op(tok, ")"):
+        k = parents[last]
+        return parents[k] if k >= 0 else -1
+    return parents[last]
 
 
 def callee(nc: list[Token], k: int) -> str:
@@ -87,8 +119,8 @@ def shadows(nc: list[Token], k: int) -> bool:
 
 def uses(nc: list[Token], name: str, start: int = 0) -> list[int]:
     """Indices where `name` is used. Stops at a shadowing declaration."""
-    spend(len(nc) - start)
     out: list[int] = []
+    k = start
     for k in range(start, len(nc)):
         tok = nc[k]
         if tok.value != name or tok.kind not in ("name", "op"):
@@ -105,6 +137,7 @@ def uses(nc: list[Token], name: str, start: int = 0) -> list[int]:
         if is_op(nxt, *(_ASSIGN - {"="})) and stmt_start(nc, k):
             continue
         out.append(k)
+    spend(k - start + 1)  # the tokens actually read: a shadowing declaration ends it early
     return out
 
 

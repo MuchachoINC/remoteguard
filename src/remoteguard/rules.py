@@ -420,9 +420,11 @@ def _alias(nc: list[Token], u: int) -> tuple[str, int] | None:
         if nc[j].line != nc[u].line:
             break
         if is_op(nc[j], "=") and nc[j - 1].kind == "name" and is_op(at(nc, j - 2), "local"):
-            spend(len(nc) - j)
-            line = [t for t in nc[j + 1:] if t.line == nc[u].line]
-            if arith and not any(t.value in ("clamp", "min", "max") for t in line):
+            end = j + 1
+            while end < len(nc) and nc[end].line == nc[u].line:
+                end += 1
+            spend(end - j)
+            if arith and not any(t.value in ("clamp", "min", "max") for t in nc[j + 1 : end]):
                 return nc[j - 1].value, j - 1
             return None
     return None

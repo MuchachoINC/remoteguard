@@ -298,3 +298,42 @@ def test_long_parent_fallbacks_stay_within_the_work_limit():
         result = scan_path(path, Config())
     assert not result.warnings
     assert ("RG003", 2) in {(f.rule, f.line) for f in result.findings}
+
+
+def test_many_reads_of_one_value_stay_within_the_work_limit():
+    from remoteguard.config import Config
+    from remoteguard.scan import scan_path
+    import tempfile
+
+    reads = "\n".join("  foo(id, 1)\n  local x = id .. \"a\"\n  player:GetAttribute(id)" for _ in range(1_000))
+    checked = 'R.OnServerEvent:Connect(function(player, id)\n  if typeof(id) ~= "string" then return end\n' + reads + "\nend)\n"
+    unchecked = "S.OnServerEvent:Connect(function(player, id)\n" + reads + "\nend)\n"
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "reads.luau"
+        path.write_text(checked + unchecked, encoding="utf-8")
+        result = scan_path(path, Config())
+    assert not result.warnings
+    assert result.handlers == 2
+    assert {(f.rule, f.remote) for f in result.findings if f.rule == "RG001"} == {("RG001", "S")}
+
+
+def test_enclosing_parens_matches_a_backward_scan():
+    from remoteguard.tokenizer import tokenize
+    from remoteguard.tokutil import enclosing_parens, is_op
+
+    def backward(nc, u):
+        depth, found = 0, []
+        for k in range(u - 1, -1, -1):
+            if is_op(nc[k], ")"):
+                depth += 1
+            elif is_op(nc[k], "("):
+                if depth == 0:
+                    found.append(k)
+                else:
+                    depth -= 1
+        return found
+
+    for src in ("f(a, g(b, (c)), d)", "a ) ( b ( c", "((x)) y ( z", "f(", ")", "f(a)(b)", "x"):
+        nc = [t for t in tokenize(src) if t.kind != "comment"]
+        for u in range(len(nc) + 1):
+            assert list(enclosing_parens(nc, u)) == backward(nc, u), (src, u)
