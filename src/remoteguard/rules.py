@@ -174,8 +174,9 @@ def tag_services_for_file(tokens: list[Token]) -> frozenset[str]:
         if not is_op(tok, "=") or i < 2 or nc[i - 1].kind != "name":
             continue
         end = _is_tag_service_expr(nc, i + 1)
-        if end is None or is_op(at(nc, end), ".", "[", ":"):
-            continue  # something is chained after the service, so the local is not the service
+        after = at(nc, end) if end is not None else None
+        if end is None or (after is not None and after.kind == "op" and after.value not in ("::", ";")) or is_op(after, "and", "or"):
+            continue  # something is chained or combined after the service, so the local may not be the service
         j = i - 1
         if is_op(at(nc, j - 1), ":"):
             j -= 2  # `local Tags: CollectionService = ...`
@@ -204,10 +205,10 @@ def _service_tag_read(ctx: _Ctx, u: int) -> str | None:
     receiver = at(nc, u - 4)
     if receiver is None:
         return None
-    if receiver.kind == "name":
-        plain = not is_op(at(nc, u - 5), ".", ":")
-        return method.value if plain and receiver.value in _tag_service_names(ctx) else None
-    inline = is_op(receiver, ")") and _is_tag_service_expr(nc, u - 9) == u - 3
+    if receiver.kind == "name" and not is_op(at(nc, u - 5), ".", ":"):
+        return method.value if receiver.value in _tag_service_names(ctx) else None
+    # `game.CollectionService:HasTag(obj)` or `game:GetService("CollectionService"):HasTag(obj)`
+    inline = _is_tag_service_expr(nc, u - 6) == u - 3 or _is_tag_service_expr(nc, u - 9) == u - 3
     return method.value if inline else None
 
 
