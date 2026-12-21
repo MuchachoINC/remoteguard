@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- RG003 reports a client-chosen parent with a fallback, `Instance.new("Part", parent or workspace)`, including with casts or parentheses around it. The fallback only applies when the client sends nothing, so the client still chooses the parent. `workspace or parent` stays quiet, since that parent is never used.
 - RG001 trusts a lookup in a fixed table: `local item = ITEMS[id]` followed directly by `if not item then return end` (or `item == nil`) covers later uses of `id` in the same block, when `ITEMS` is a local built with only string keys and is only ever read by key. Writing to the table, passing it on, a metatable, a positional or computed key, or any statement between the lookup and the check keeps the finding.
 - Late-bound handlers (`remote.OnServerInvoke = M.buy` with `function M.buy` further down) are found when the file also builds a table with a key named like the module, such as `{ M = M }`. A later `M["buy"] = other` now counts as replacing the field, so the old body is no longer checked as the handler.
 - RG003 covers `CollectionService:HasTag(obj, ...)` and `CollectionService:GetTags(obj)` on a client-chosen object, including through a local assigned from the service and the inline `game.CollectionService` and `game:GetService("CollectionService")` forms, the same medium finding as `obj:HasTag(...)`. A class and ownership check before the read keeps it quiet.
