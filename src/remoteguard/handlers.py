@@ -1,6 +1,8 @@
 """Find server-side RemoteEvent/RemoteFunction handlers in a token stream."""
 from __future__ import annotations
 
+import re
+
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -394,6 +396,9 @@ def _visible_function(name: str, scopes: list[_Scope]) -> int | None:
     return None
 
 
+_PLAIN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")  # `M["shop.buy"]` is not `M.shop.buy`
+
+
 def _field_functions(nc: list[Token]) -> dict[str, int]:
     """`function A.b(` definitions anywhere in the file, by name.
 
@@ -403,12 +408,17 @@ def _field_functions(nc: list[Token]) -> dict[str, int]:
     found: dict[str, int] = {}
     defined: dict[str, int] = {}
     declared: dict[str, int] = {}
-    brackets: list[str] = []  # open `(`, `[` and `{` around the current token
+    brackets: list[str] = []  # open `(`, `[`, `{` and blocks ("do") around the current token
     for i, tok in enumerate(nc):
         spend()
         if tok.kind == "op" and tok.value in ("(", "[", "{"):
             brackets.append(tok.value)
         elif tok.kind == "op" and tok.value in (")", "]", "}") and brackets:
+            brackets.pop()
+        elif tok.kind == "keyword" and tok.value in ("function", "if", "do", "repeat"):
+            # `while`/`for` open their block with `do`; a function body inside a table is not the table
+            brackets.append("do")
+        elif tok.kind == "keyword" and tok.value in ("end", "until") and brackets and brackets[-1] == "do":
             brackets.pop()
         if tok.kind != "name":
             continue
@@ -419,7 +429,8 @@ def _field_functions(nc: list[Token]) -> dict[str, int]:
             continue
         name, p = _name_chain(nc, i)
         key = nc[p + 1] if p + 3 < len(nc) and _is(nc[p], "[") else None
-        if key is not None and key.kind == "string" and key.value[:1] in "\"'" and _is(nc[p + 2], "]") and _is(nc[p + 3], "="):
+        if (key is not None and key.kind == "string" and key.value[:1] in "\"'" and _is(nc[p + 2], "]")
+                and _is(nc[p + 3], "=") and _PLAIN_NAME.fullmatch(key.value[1:-1])):
             field = f"{name}.{key.value[1:-1]}"  # `M["buy"] = other` replaces `M.buy`
             defined[field] = defined.get(field, 0) + 1
             continue
