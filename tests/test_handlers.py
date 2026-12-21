@@ -552,3 +552,94 @@ def test_a_client_table_built_inside_a_service_function_is_not_the_services(assi
         "  Client = { Buy = function(self, player, amount) store.Value = amount end },\n}\n"
     )
     assert [h.remote for h in _handlers(src)] == ["S.Client.Buy"]
+
+
+_BUY = "function S.Client:Buy(player, amount)\n  store.Value = amount\nend\n"
+_SIGNAL = "  self.Client.{}:Connect(function(player, value)\n    store.Value = value\n  end)\n"
+
+
+@pytest.mark.parametrize("header", [
+    "local S = Knit.CreateService {}\nfunction S.Client:Buy(",
+    "R.OnServerInvoke = function(",
+])
+def test_comparison_inside_a_typeof_type_does_not_end_the_header(header):
+    src = header + "player, check: typeof(function(e) return e > 1 end), n: number)\n  store.Value = n\nend\n"
+    (handler,) = _handlers(src)
+    assert handler.params == ["player", "check", "n"] and handler.types == {"n": "number"}
+    assert handler.body[0].value == "store"
+
+
+@pytest.mark.parametrize("name", ["OnServerEvent", "OnServerInvoke"])
+def test_knit_signals_named_like_remotes_keep_their_full_name(name):
+    src = "local S = Knit.CreateService {}\nfunction S:KnitStart()\n" + _SIGNAL.format(name) + "end\n"
+    assert [h.remote for h in _handlers(src)] == [f"self.Client.{name}"]
+
+
+def test_a_file_cut_off_before_the_final_end_keeps_its_last_token():
+    (handler,) = _handlers("R.OnServerEvent:Connect(function(player, amount)\n  store.Value = amount")
+    assert handler.body[-1].value == "amount"
+
+
+def test_self_client_in_another_tables_method_is_not_a_knit_signal():
+    start = "local S = Knit.CreateService {}\nlocal Widget = {}\n"
+    widget = "function Widget:Init()\n" + _SIGNAL.format("Changed") + "end\n"
+    service = "function S:KnitStart()\n" + _SIGNAL.format("Refund") + "end\n"
+    assert [h.remote for h in _handlers(start + widget + service)] == ["self.Client.Refund"]
+    # A remote stored in the table is still a remote.
+    remote = widget.replace("Changed", "OnServerEvent")
+    assert [h.remote for h in _handlers(start + remote)] == ["self.Client"]
+    # Another name for the service is not a plain table.
+    alias = "local S = Knit.CreateService {}\nlocal Widget = S\n"
+    assert len(_handlers(alias + widget)) == 1
+
+
+def test_a_files_own_create_service_is_not_knit():
+    own = "local function CreateService(t)\n  return t\nend\nlocal S = CreateService {}\n"
+    assert _handlers(own + _BUY) == []
+    wrapper = own.replace("return t", "return Knit.CreateService(t)")
+    assert [h.remote for h in _handlers(wrapper + _BUY)] == ["S.Client:Buy"]
+
+
+def test_an_annotated_local_before_a_field_assignment_is_not_the_service():
+    src = "local cached: (Cache?)\nRegistry.Shop = Knit.CreateService {}\n"
+    assert _handlers(src + _BUY.replace("S.Client", "cached.Client")) == []
+    for annotation in ("Result<K, V>", "Result<K, Map<string, number>>", "typeof(Base)", "{ [string]: any }"):
+        assert len(_handlers(f"local S: {annotation} = Knit.CreateService {{}}\n" + _BUY)) == 1, annotation
+
+
+def test_a_plain_table_method_with_an_if_is_still_not_a_knit_service():
+    src = (
+        "local S = Knit.CreateService { Client = {} }\nlocal Widget = {}\n"
+        "function Widget:Init()\n  local list: Array<number>\n  if ready then print(1) end\n"
+        "  local n = if ready then 1 else 2\n"
+        "  self.Client.Buy:Connect(function(player, amount) store.Value = amount end)\nend\n"
+        "function S:KnitStart()\n  if ready then print(1) end\n"
+        "  self.Client.Sell:Connect(function(player, amount) store.Value = amount end)\nend\n"
+    )
+    assert [h.line for h in _handlers(src)] == [11]
+
+
+_GO = "() self.Client.Buy:Connect(function(player, n) store.Value = n end) end\n"
+
+
+@pytest.mark.parametrize("src", [
+    'local def = { Name = "S", Client = {} }\nfunction def:KnitStart' + _GO + "local S = Knit.CreateService(def)\n",
+    "local def = {}\nlocal S = Knit.CreateService(def)\nfunction def:KnitStart" + _GO,
+    "local M = {}\nlocal S = Knit.CreateService {}\nM = S\nfunction M:Go" + _GO,
+    "local W = { Client = S.Client }\nlocal S = Knit.CreateService {}\nfunction W:Go" + _GO,
+    "local W = {}\nlocal S = Knit.CreateService {}\nW.Client = S.Client\nfunction W:Go" + _GO,
+    "local S = {}\nfunction S:KnitStart" + _GO + "local X = Knit.CreateService {}\nreturn Knit.CreateService(S)\n",
+    "local function CreateService(t) return Knit:CreateService(t) end\nlocal S = CreateService {}\nfunction S:KnitStart" + _GO,
+    'local function CreateService(t) return F["CreateService"](t) end\nlocal S = CreateService {}\nfunction S:KnitStart' + _GO,
+])
+def test_a_table_or_function_that_may_belong_to_knit_is_still_checked(src):
+    assert [h.remote for h in _handlers(src)] == ["self.Client.Buy"]
+
+
+def test_many_plain_tables_stay_within_the_work_limit():
+    from remoteguard.handlers import analysis_budget
+
+    src = "local S = Knit.CreateService {}\n" + "".join(
+        f"local W{i} = {{}}\nW{i}.__index = W{i}\nfunction W{i}:Go" + _GO for i in range(2_000))
+    with analysis_budget(4_000_000):
+        assert _handlers(src) == []

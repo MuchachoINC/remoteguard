@@ -313,10 +313,15 @@ def _annotated_types(nc: list[Token], f: int, shadowed: frozenset[str]) -> dict[
         p = _skip_group(nc, p, "<", ">") + 1
     types: dict[str, str] = {}
     depth = 0
+    typeof_end = -1
     for i in range(p, len(nc)):
         spend()
         tok = nc[i]
-        if tok.kind == "op" and tok.value in ("(", "[", "{", "<"):
+        if i <= typeof_end:
+            continue
+        if tok.kind == "name" and tok.value == "typeof" and i + 1 < len(nc) and _is(nc[i + 1], "("):
+            typeof_end = _skip_group(nc, i + 1, "(", ")")
+        elif tok.kind == "op" and tok.value in ("(", "[", "{", "<"):
             depth += 1
         elif tok.kind == "op" and tok.value in (")", "]", "}", ">"):
             depth -= 1
@@ -350,10 +355,15 @@ def _parse_function(nc: list[Token], f: int) -> tuple[list[str], int] | None:
     depth = 0
     expect_param = True
     end = p
+    typeof_end = -1
     for i in range(p, len(nc)):
         spend()
         tok = nc[i]
-        if tok.kind == "op" and tok.value in ("(", "[", "{", "<"):
+        if i <= typeof_end:
+            continue  # `typeof(...)` holds an expression, where `<` and `>` compare
+        if tok.kind == "name" and tok.value == "typeof" and i + 1 < len(nc) and _is(nc[i + 1], "("):
+            typeof_end = _skip_group(nc, i + 1, "(", ")")
+        elif tok.kind == "op" and tok.value in ("(", "[", "{", "<"):
             depth += 1
         elif tok.kind == "op" and tok.value in (")", "]", "}", ">"):
             depth -= 1
@@ -570,12 +580,86 @@ def knit_services(tokens: list[Token]) -> frozenset[str]:
     """Names assigned from a `CreateService` call; their `Client` tables are exposed to players."""
     nc = [t for t in tokens if t.kind != "comment"]
     names: set[str] = set()
+    own = _has_own_create_service(nc)
     for i, tok in enumerate(nc):
-        if tok.kind == "name" and tok.value == "CreateService":
+        if tok.kind == "name" and tok.value == "CreateService" and not own:
             name = _service_name_at(nc, i)
             if name is not None:
                 names.add(name)
     return frozenset(names)
+
+
+def _has_own_create_service(nc: list[Token]) -> bool:
+    """The file defines its own `CreateService` function and never mentions Knit or calls a
+    library's (`Framework.CreateService`), so its services have nothing to do with Knit."""
+    own = False
+    for i, tok in enumerate(nc):
+        if (tok.kind == "name" and tok.value == "Knit") or (
+            tok.kind == "string" and ("Knit" in tok.value or "CreateService" in tok.value)
+        ):
+            return False  # the function may wrap Knit's
+        if tok.kind != "name" or tok.value != "CreateService" or i < 1:
+            continue
+        if _is(nc[i - 1], ".") or _is(nc[i - 1], ":"):
+            return False
+        own = own or _is(nc[i - 1], "function") or (
+            i + 2 < len(nc) and _is(nc[i + 1], "=") and _is(nc[i + 2], "function"))
+    return own
+
+
+def _plain_tables(nc: list[Token], services: frozenset[str]) -> set[str]:
+    """Names of `local Widget = {}` tables that cannot be a Knit service: assigned once, with no
+    `Client` of their own, and only ever used through `Widget.x`, `Widget:x` or `return Widget`.
+    One passed on, as in `Knit.CreateService(definition)`, may be the service itself."""
+    tables: dict[str, int] = {}
+    ruled_out = set(services)
+    for i in range(len(nc) - 2):
+        if (_is(nc[i], "local") and nc[i + 1].kind == "name" and _is(nc[i + 2], "=")
+                and i + 3 < len(nc) and _is(nc[i + 3], "{")):
+            name = nc[i + 1].value
+            if name in tables or name in ruled_out:
+                ruled_out.add(name)
+                continue
+            tables[name] = i + 1
+            end = _skip_group(nc, i + 3, "{", "}")
+            if any(t.kind == "string" or t.value == "Client" for t in nc[i + 4:end]):
+                ruled_out.add(name)
+    for i, tok in enumerate(nc):
+        if tok.kind != "name" or tok.value not in tables or tables[tok.value] == i:
+            continue
+        if i and (_is(nc[i - 1], ".") or _is(nc[i - 1], ":")):
+            continue  # a field with the same name
+        member = i + 2 < len(nc) and (_is(nc[i + 1], ".") or _is(nc[i + 1], ":")) and nc[i + 2].value != "Client"
+        index = i > 1 and _is(nc[i - 1], "=") and nc[i - 2].value == "__index"
+        if not (member or index or (i and _is(nc[i - 1], "return"))):
+            ruled_out.add(tok.value)
+    return set(tables) - ruled_out
+
+
+def _foreign_self(nc: list[Token], services: frozenset[str]) -> frozenset[int]:
+    """Indices of `self` inside a method of a plain table that is not a Knit service, as in
+    `local Widget = {}` with `function Widget:Init()`. Anything less clear is left out."""
+    spend(len(nc))
+    tables = _plain_tables(nc, services)
+    found: set[int] = set()
+    blocks: list[bool] = []  # per open block: is `self` there one of those tables?
+    for i, tok in enumerate(nc):
+        if tok.kind == "keyword":
+            if tok.value in _OPENERS and not (tok.value == "if" and is_expr_if(nc, i)):
+                foreign = bool(blocks) and blocks[-1]
+                if tok.value == "function":
+                    if i + 4 < len(nc) and nc[i + 1].kind == "name" and _is(nc[i + 2], ":"):
+                        foreign = nc[i + 1].value in tables
+                    elif i + 2 < len(nc) and (
+                        nc[i + 1].kind == "name" or (_is(nc[i + 1], "(") and nc[i + 2].value == "self")
+                    ) and any(t.value == "self" for t in nc[i + 2:i + 8]):
+                        foreign = False  # names its own `self`: whose it is isn't clear
+                blocks.append(foreign)
+            elif tok.value in ("end", "until") and blocks:
+                blocks.pop()
+        elif tok.kind == "name" and tok.value == "self" and blocks and blocks[-1]:
+            found.add(i)
+    return frozenset(found)
 
 
 def _service_name_at(nc: list[Token], i: int) -> str | None:
@@ -596,7 +680,8 @@ def _service_name_at(nc: list[Token], i: int) -> str | None:
         name = None
         for j in range(s - 3, max(-1, s - 2 - _MAX_SERVICE_LOOKBACK), -1):
             if _is(nc[j], "local"):
-                if _is(nc[j + 2], ":"):
+                # The annotation must run right up to the `=`; otherwise it ends an earlier statement.
+                if _is(nc[j + 2], ":") and _skip_type(nc, j + 3) == s - 1:
                     name = nc[j + 1]
                 break
             if nc[j].kind == "keyword" or (nc[j].kind == "op" and nc[j].value in ("=", ";")):
@@ -715,6 +800,8 @@ def find_handlers(
     shadowed: frozenset[str] | None = None
     field_functions: dict[str, int] | None = None
     client_entries: dict[int, str] | None = None
+    foreign_self: frozenset[int] | None = None
+    knit_signal = -1
     services = knit_services(nc)
     knit = bool(services)
     for i, tok in enumerate(nc):
@@ -740,12 +827,17 @@ def find_handlers(
             knit and tok.kind == "name" and tok.value == "Client"
             and _knit_owner(nc, i, services)
             and i + 5 < len(nc) and _is(nc[i + 1], ".") and nc[i + 2].kind == "name"
-            and nc[i + 2].value not in ("OnServerEvent", "OnServerInvoke")
             and _is(nc[i + 3], ":") and nc[i + 4].value in _CONNECT_METHODS and _is(nc[i + 5], "(")
         ):
+            if nc[i - 2].value == "self":
+                if foreign_self is None:
+                    foreign_self = _foreign_self(nc, services)
+                if i - 2 in foreign_self:
+                    continue
             # A Knit client signal: `self.Client.Signal:Connect(function(player, ...)`.
             remote = "".join(t.value for t in nc[_expr_start(nc, i + 2):i + 3])
             kind, arg = "event", i + 6
+            knit_signal = i + 2
         elif (
             knit and tok.kind == "name" and tok.value == "Client"
             and _knit_owner(nc, i, services, allow_self=False)
@@ -773,6 +865,8 @@ def find_handlers(
             if not (i + 3 < len(nc) and _is(nc[i + 1], ":") and nc[i + 2].value in _CONNECT_METHODS
                     and _is(nc[i + 3], "(")):
                 continue
+            if i == knit_signal:
+                continue  # a Knit signal with this name, already found at `Client`
             kind, arg = "event", i + 4
         else:
             if not (i + 2 < len(nc) and _is(nc[i + 1], "=")):
@@ -811,6 +905,8 @@ def find_handlers(
                     f"exceeds {_MAX_HANDLER_NESTING}"
                 )
             continue
+        if end_idx == len(tokens) - 1 and not (_is(tokens[end_idx], "end") or _is(tokens[end_idx], "until")):
+            end_idx += 1  # the file stops before the closing `end`: keep its last token
         body = tokens[orig[header_end] + 1:end_idx]
         if remote is None:
             remote = "".join(t.value for t in nc[_expr_start(nc, i - 2):i - 1])
