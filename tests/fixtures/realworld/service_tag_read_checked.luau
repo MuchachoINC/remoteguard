@@ -1,5 +1,6 @@
 -- expect: none
 -- A class and ownership check before the tag read, or a tag name from the client, is not this finding.
+-- `part:HasTag(tag)` and a custom object's `:GetTags(tag)` take the tag name first, not an object.
 local CollectionService = game:GetService("CollectionService")
 local lastFired = {}
 
@@ -18,5 +19,8 @@ TagRemote.OnServerEvent:Connect(function(player, tag)
 	if typeof(tag) ~= "string" then return end
 	if CollectionService:HasTag(workspace.Vault, tag) then
 		rewards.list(player, tag)
+	end
+	if workspace.Vault:HasTag(tag) or player:HasTag(tag :: string) or player.Character:HasTag(tag) then
+		rewards.list(player, profile:HasTag(tag, true), data:GetTags(tag), self.CollectionService:HasTag(tag, 1))
 	end
 end)

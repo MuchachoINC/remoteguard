@@ -1,4 +1,4 @@
--- expect: RG003@10:medium RG003@18:medium RG003@26:medium RG003@35:medium
+-- expect: RG003@10:medium RG003@18:medium RG003@26:medium RG003@35:medium RG003@46:medium
 -- CollectionService:HasTag(obj) reads the client-chosen object just like obj:HasTag().
 local CollectionService = game:GetService("CollectionService")
 local lastFired = {}
@@ -35,4 +35,14 @@ CastRemote.OnServerEvent:Connect(function(player, chest)
 	if CollectionService:HasTag(chest :: Model, "Chest") then
 		rewards.give(player)
 	end
+end)
+
+local Tags: CollectionService = game:GetService("CollectionService")
+
+AliasRemote.OnServerEvent:Connect(function(player, chest)
+	if lastFired[player] and os.clock() - lastFired[player] < 1 then return end
+	lastFired[player] = os.clock()
+	if typeof(chest) ~= "Instance" then return end
+	if not Tags:HasTag(chest, "Chest") then return end
+	rewards.give(player)
 end)

@@ -105,6 +105,7 @@ class _Ctx:
         self.lines = source_lines
         self.locals = _file_functions("\n".join(source_lines)) if local_functions is None else local_functions
         self.findings: list[Finding] = []
+        self.tag_services: frozenset[str] | None = None
 
     def add(self, rule: str, line: int, message: str, hint: str, severity: str | None = None) -> None:
         text = self.lines[line - 1].strip() if 0 < line <= len(self.lines) else ""
@@ -146,14 +147,40 @@ def _unknown_callee(ctx: _Ctx, u: int) -> str | None:
 
 # --- RG003 / RG001 -------------------------------------------------------------------
 
-def _service_tag_read(nc: list[Token], u: int) -> str | None:
-    """Method name when nc[u] is the object in `CollectionService:HasTag(obj, ...)` or `:GetTags(obj)`."""
+_TAG_SERVICE = "CollectionService"
+_TAG_SERVICE_ALIAS = re.compile(
+    r"""\blocal\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=\n]*)?=\s*game\s*(?::\s*GetService\s*\(\s*["']CollectionService["']\s*\)|\.\s*CollectionService\b)""")
+
+
+def _tag_service_names(ctx: _Ctx) -> frozenset[str]:
+    """`CollectionService` plus every local this file assigns the service to."""
+    if ctx.tag_services is None:
+        spend(sum(len(line) for line in ctx.lines) // 8)
+        ctx.tag_services = frozenset({_TAG_SERVICE, *_TAG_SERVICE_ALIAS.findall("\n".join(ctx.lines))})
+    return ctx.tag_services
+
+
+def _service_tag_read(ctx: _Ctx, u: int) -> str | None:
+    """Method name when nc[u] is the object in `CollectionService:HasTag(obj, ...)` or `:GetTags(obj)`.
+
+    The receiver must be the service, because `part:HasTag(tag)` takes a tag name there instead.
+    """
+    nc = ctx.nc
     if not (is_op(at(nc, u - 1), "(") and is_op(at(nc, u + 1), ",", ")", "::")):
         return None  # only the whole first argument, with or without a cast
     method = at(nc, u - 2)
     if method is None or method.kind != "name" or method.value not in ("HasTag", "GetTags") or not is_op(at(nc, u - 3), ":"):
         return None
-    return method.value
+    receiver = at(nc, u - 4)
+    if receiver is None:
+        return None
+    if receiver.kind == "name":
+        plain = not is_op(at(nc, u - 5), ".", ":")
+        return method.value if plain and receiver.value in _tag_service_names(ctx) else None
+    name, getter = at(nc, u - 5), at(nc, u - 7)
+    inline = (is_op(receiver, ")") and name is not None and name.kind == "string" and name.value[1:-1] == _TAG_SERVICE
+              and is_op(at(nc, u - 6), "(") and getter is not None and getter.value == "GetService")
+    return method.value if inline else None
 
 
 def _rg003(ctx: _Ctx, p: str) -> bool:
@@ -163,7 +190,7 @@ def _rg003(ctx: _Ctx, p: str) -> bool:
         nxt = at(nc, u + 2)
         member = is_op(at(nc, u + 1), ".", ":") and nxt is not None and nxt.value in _INSTANCE_MEMBERS
         read = nxt.value if is_op(at(nc, u + 1), ":") and nxt is not None and nxt.value in _INSTANCE_READS else None
-        read = read or _service_tag_read(nc, u)
+        read = read or _service_tag_read(ctx, u)
         parent = _new_instance_parent(nc, u)
         if not (member or read or parent) or (weak and not member) or check(nc, p, u, "instance"):
             continue
