@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- RG003 covers `CollectionService:HasTag(obj, ...)` and `CollectionService:GetTags(obj)` on a client-chosen object, the same medium finding as `obj:HasTag(...)`. A class and ownership check before the read keeps it quiet.
+- RG003 covers `CollectionService:HasTag(obj, ...)` and `CollectionService:GetTags(obj)` on a client-chosen object, including through a local assigned from the service and the inline `game.CollectionService` and `game:GetService("CollectionService")` forms, the same medium finding as `obj:HasTag(...)`. A class and ownership check before the read keeps it quiet.
 - RG003 reports a client-chosen `Instance.new` parent written with extra parentheses or casts, such as `Instance.new("Attachment", (parent :: Part))`. Before, the parentheses hid it after a `typeof` check.
 - RG001 no longer reports the last operand of an `if` or `elseif` condition joined with `and` or `or`, such as `enabled` in `if ready and enabled then`, because the value is only tested there. A later real use is still reported.
 - Baselines record how many times each finding occurred (baseline version 2), so a pasted copy of a recorded finding is reported instead of hidden. Version 1 baselines still load and keep covering every copy until they are written again. RemoteGuard 0.2.0 and older cannot read version 2, so upgrade a pinned action or pre-commit version before committing a rewritten baseline.
