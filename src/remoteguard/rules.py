@@ -175,7 +175,7 @@ def tag_services_for_file(tokens: list[Token]) -> frozenset[str]:
             continue
         end = _is_tag_service_expr(nc, i + 1)
         after = at(nc, end) if end is not None else None
-        if end is None or (after is not None and after.kind == "op" and after.value not in ("::", ";")) or is_op(after, "and", "or"):
+        if end is None or (after is not None and after.kind == "op" and after.value not in ("::", ";", ",", "@")) or is_op(after, "and", "or"):
             continue  # something is chained or combined after the service, so the local may not be the service
         j = i - 1
         if is_op(at(nc, j - 1), ":"):

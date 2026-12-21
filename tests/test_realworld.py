@@ -115,6 +115,27 @@ def test_repeated_casts_outside_a_call_stay_within_the_work_limit():
     assert not result.warnings
 
 
+def test_tag_service_aliases_need_the_service_alone():
+    from remoteguard.rules import tag_services_for_file
+    from remoteguard.tokenizer import tokenize
+
+    service = 'game:GetService("CollectionService")'
+    src = "\n".join([
+        f"local A = {service}",
+        f"local B: CollectionService = {service} :: CollectionService;",
+        "local C = game.CollectionService",
+        "@native",
+        "local function fast() end",
+        f"local D = {service}, nil",
+        f"local E = {service} and custom",
+        f"local F = {service}:GetTagged('V')[1]",
+        f"local G = {service} .. ''",
+        f"local H = other.{service}",
+        f"-- local I = {service}",
+    ])
+    assert tag_services_for_file(tokenize(src)) == {"CollectionService", "A", "B", "C", "D"}
+
+
 def test_tag_service_lookup_is_paid_once_per_file():
     from remoteguard.config import Config
     from remoteguard.scan import scan_path
