@@ -434,6 +434,7 @@ def test_knit_client_bracket_assignment_is_a_handler():
         "local S = Knit.CreateService {}\n"
         'S.Client["Buy"] = function(self, player, amount)\n  store.Value = amount\nend\n'
         'S.Client["not a name"] = function(self, player) end\n'
+        'S.Client["\'Buy\'"] = function(self, player) end\n'
         'Other.Client["Buy"] = function(self, player) end\n'
     )
     (handler,) = _handlers(src)
@@ -463,3 +464,14 @@ def test_many_table_functions_in_a_knit_file_stay_within_the_work_limit():
         result = scan_path(path, Config())
     assert not result.warnings
     assert result.handlers == 3_000
+
+
+def test_functions_inside_a_client_function_body_are_not_handlers():
+    src = (
+        "local S = Knit.CreateService { Client = {\n"
+        "  Buy = function(self, player)\n    local helper; helper = function(self, player, amount)\n"
+        "      store.Value = amount\n    end\n  end,\n"
+        "  [\"'Odd'\"] = function(self, player) end,\n"
+        "  Sell = function(self, player, n) end,\n} }\n"
+    )
+    assert [h.remote for h in _handlers(src)] == ["S.Client.Buy", "S.Client.Sell"]

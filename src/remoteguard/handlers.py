@@ -547,7 +547,10 @@ def _client_table_functions(nc: list[Token]) -> dict[int, str]:
     spend(len(nc))
     found: dict[int, str] = {}
     stack: list[tuple[str, str] | None] = []  # per open bracket: ("service", name), ("client", name) or None
-    for k, tok in enumerate(nc):
+    k = -1
+    while k + 1 < len(nc):
+        k += 1
+        tok = nc[k]
         if tok.kind == "op" and tok.value == "{":
             tag = None
             call = k - 1 if k >= 1 and nc[k - 1].kind == "name" else (
@@ -571,7 +574,14 @@ def _client_table_functions(nc: list[Token]) -> dict[int, str]:
             key = _entry_key(nc, k)
             if key is not None:
                 found[k] = f"{stack[-1][1]}.Client.{key}"
+            # Skip the body: a function value's own statements are not entries of the table.
+            k = max(k, match_block_end(nc, k))
     return found
+
+
+def _string_value(text: str) -> str:
+    """The text of a quoted string token without its one pair of quotes."""
+    return text[1:-1] if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'" else text
 
 
 def _entry_key(nc: list[Token], f: int) -> str | None:
@@ -582,7 +592,7 @@ def _entry_key(nc: list[Token], f: int) -> str | None:
     if nc[f - 2].kind == "name":
         key, start = nc[f - 2].value, f - 2
     elif _is(nc[f - 2], "]") and nc[f - 3].kind == "string" and f >= 4 and _is(nc[f - 4], "["):
-        key, start = nc[f - 3].value.strip("\"'"), f - 4
+        key, start = _string_value(nc[f - 3].value), f - 4
     else:
         return None
     if start < 1 or not (_is(nc[start - 1], "{") or _is(nc[start - 1], ",") or _is(nc[start - 1], ";")):
@@ -685,10 +695,10 @@ def find_handlers(
             and _knit_owner(nc, i, services, allow_self=False)
             and i + 6 < len(nc) and _is(nc[i + 1], "[") and nc[i + 2].kind == "string"
             and _is(nc[i + 3], "]") and _is(nc[i + 4], "=") and _is(nc[i + 5], "function")
-            and _PLAIN_KEY.match(nc[i + 2].value.strip("\"'"))
+            and _PLAIN_KEY.match(_string_value(nc[i + 2].value))
         ):
             # `Service.Client["Method"] = function(self, player, ...)`.
-            remote = f"{nc[i - 2].value}.Client.{nc[i + 2].value.strip(chr(34) + chr(39))}"
+            remote = f"{nc[i - 2].value}.Client.{_string_value(nc[i + 2].value)}"
             kind, arg, drop_self = "invoke", i + 5, True
         elif tok.kind != "name" or tok.value not in ("OnServerEvent", "OnServerInvoke"):
             continue

@@ -11,6 +11,14 @@ local ShopService = Knit.CreateService {
 			lastFired[player] = os.clock()
 			player.leaderstats.Coins.Value -= amount
 		end,
+		Refresh = function(self, player)
+			if lastFired[player] and os.clock() - lastFired[player] < 1 then return end
+			lastFired[player] = os.clock()
+			local helper; helper = function(_, target, amount) -- not reachable by players
+				target.leaderstats.Coins.Value += amount
+			end
+			helper(nil, player, 1)
+		end,
 	},
 }
 
