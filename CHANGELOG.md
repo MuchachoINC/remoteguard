@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Late-bound handlers (`remote.OnServerInvoke = M.buy` with `function M.buy` further down) are found when the file also builds a table with a key named like the module, such as `{ M = M }`. A later `M["buy"] = other` now counts as replacing the field, so the old body is no longer checked as the handler.
 - RG003 covers `CollectionService:HasTag(obj, ...)` and `CollectionService:GetTags(obj)` on a client-chosen object, including through a local assigned from the service and the inline `game.CollectionService` and `game:GetService("CollectionService")` forms, the same medium finding as `obj:HasTag(...)`. A class and ownership check before the read keeps it quiet.
 - RG003 reports a client-chosen `Instance.new` parent written with extra parentheses or casts, such as `Instance.new("Attachment", (parent :: Part))`. Before, the parentheses hid it after a `typeof` check.
 - RG001 no longer reports the last operand of an `if` or `elseif` condition joined with `and` or `or`, such as `enabled` in `if ready and enabled then`, because the value is only tested there. A later real use is still reported.

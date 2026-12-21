@@ -58,8 +58,30 @@ def test_late_binding_skips_ambiguous_tables_and_fields():
         # A colon method would receive the player as self.
         "local M = {}\nfunction M.init()\n  R.OnServerInvoke = M.buy\nend\n"
         "function M:buy(player, amount)" + body,
+        # The field is replaced through a string key.
+        "local M = {}\nfunction M.init()\n  R.OnServerInvoke = M.buy\nend\n"
+        "function M.buy(player, amount)" + body + "M[\"buy\"] = other\n",
+        "local M = {}\nfunction M.init()\n  R.OnServerInvoke = M.buy\nend\n"
+        "function M.buy(player, amount)" + body + "M['buy'] = other\n",
+        # The table name is assigned again, here in a multiple assignment.
+        "local M = {}\nfunction M.init()\n  R.OnServerInvoke = M.buy\nend\n"
+        "function M.buy(player, amount)" + body + "local a\na, M = 1, {}\n",
     ):
         assert _handlers(src) == [], src
+
+
+def test_late_binding_survives_table_keys_and_other_string_keys():
+    body = "\n  store.Value = amount\nend\n"
+    start = "local M = {}\nfunction M.init()\n  R.OnServerInvoke = M.buy\nend\nfunction M.buy(player, amount)" + body
+    for tail in (
+        "local Registry = { M = M }\n",  # a key named M is not a second table M
+        "local Registry = { other = 1, M = M; N = M }\n",
+        "return { M = M }\n",
+        "M[\"sell\"] = other\n",  # a different field
+        "local t = {}\nt[\"buy\"] = other\n",  # a different table
+    ):
+        found = _handlers(start + tail)
+        assert [h.remote for h in found] == ["R"], tail
 
 
 def test_nested_instance_new_calls_stay_within_the_work_limit():

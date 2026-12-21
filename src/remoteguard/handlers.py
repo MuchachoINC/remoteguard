@@ -403,8 +403,13 @@ def _field_functions(nc: list[Token]) -> dict[str, int]:
     found: dict[str, int] = {}
     defined: dict[str, int] = {}
     declared: dict[str, int] = {}
+    brackets: list[str] = []  # open `(`, `[` and `{` around the current token
     for i, tok in enumerate(nc):
         spend()
+        if tok.kind == "op" and tok.value in ("(", "[", "{"):
+            brackets.append(tok.value)
+        elif tok.kind == "op" and tok.value in (")", "]", "}") and brackets:
+            brackets.pop()
         if tok.kind != "name":
             continue
         prev = nc[i - 1] if i else None
@@ -413,9 +418,15 @@ def _field_functions(nc: list[Token]) -> dict[str, int]:
         if prev is not None and prev.kind == "op" and prev.value in (".", ":"):
             continue
         name, p = _name_chain(nc, i)
+        key = nc[p + 1] if p + 3 < len(nc) and _is(nc[p], "[") else None
+        if key is not None and key.kind == "string" and key.value[:1] in "\"'" and _is(nc[p + 2], "]") and _is(nc[p + 3], "="):
+            field = f"{name}.{key.value[1:-1]}"  # `M["buy"] = other` replaces `M.buy`
+            defined[field] = defined.get(field, 0) + 1
+            continue
         if "." not in name and not (p < len(nc) and _is(nc[p], ":")):
-            if p < len(nc) and _is(nc[p], "=") and not (prev is not None and _is(prev, "local")):
-                declared[name] = declared.get(name, 0) + 1
+            table_key = bool(brackets) and brackets[-1] == "{" and prev is not None and prev.kind == "op" and prev.value in ("{", ",", ";")
+            if p < len(nc) and _is(nc[p], "=") and not table_key and not (prev is not None and _is(prev, "local")):
+                declared[name] = declared.get(name, 0) + 1  # `{ M = M }` names a key, it does not assign M
             continue
         if p + 1 < len(nc) and _is(nc[p], ":") and nc[p + 1].kind == "name":
             name, p = name + "." + nc[p + 1].value, p + 2
