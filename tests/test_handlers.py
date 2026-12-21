@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 
@@ -407,3 +409,57 @@ def test_create_service_on_another_call_result_is_not_knit():
         "function S.Client:Buy(player, amount)\n  store.Value = amount\nend\n"
     )
     assert _handlers(src) == []
+
+
+def test_knit_client_functions_inside_the_service_table_are_handlers():
+    src = (
+        "local S = Knit.CreateService {\n"
+        '  Name = "S",\n'
+        "  Client = {\n"
+        "    Changed = Knit.CreateSignal(),\n"
+        "    Buy = function(self, player, amount)\n      store.Value = amount\n    end,\n"
+        '    ["Sell"] = function(self, player, n) store.Value = n end;\n'
+        "    Nested = { Deep = function(self, player, x) end },\n"
+        "  },\n"
+        "  Helpers = { Run = function(self, player, x) end },\n"
+        "}\n"
+        'local T = Knit.CreateService({ Name = "T", Client = { Ping = function(self, player) end } })\n'
+    )
+    found = {h.remote: h.params for h in _handlers(src)}
+    assert found == {"S.Client.Buy": ["player", "amount"], "S.Client.Sell": ["player", "n"], "T.Client.Ping": ["player"]}
+
+
+def test_knit_client_bracket_assignment_is_a_handler():
+    src = (
+        "local S = Knit.CreateService {}\n"
+        'S.Client["Buy"] = function(self, player, amount)\n  store.Value = amount\nend\n'
+        'S.Client["not a name"] = function(self, player) end\n'
+        'Other.Client["Buy"] = function(self, player) end\n'
+    )
+    (handler,) = _handlers(src)
+    assert (handler.remote, handler.params) == ("S.Client.Buy", ["player", "amount"])
+
+
+def test_client_tables_outside_create_service_are_not_handlers():
+    for src in (
+        "local S = Other.Make { Client = { Buy = function(self, player, a) end } }\nlocal K = Knit.CreateService {}\n",
+        "local K = Knit.CreateService {}\nlocal T = { Client = { Buy = function(self, player, a) end } }\n",
+        "local S = Knit.CreateService { Settings = { Client = { Buy = function(self, player, a) end } } }\n",
+    ):
+        assert _handlers(src) == [], src
+
+
+def test_many_table_functions_in_a_knit_file_stay_within_the_work_limit():
+    from remoteguard.config import Config
+    from remoteguard.scan import scan_path
+    import tempfile
+
+    entries = ",\n".join(f"  f{i} = function(self, player, x) return x end" for i in range(3_000))
+    src = "local S = Knit.CreateService {}\nlocal M = {\n" + entries + "\n}\n" + \
+        "local T = Knit.CreateService { Client = {\n" + entries + "\n} }\n"
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "M.luau"
+        path.write_text(src, encoding="utf-8")
+        result = scan_path(path, Config())
+    assert not result.warnings
+    assert result.handlers == 3_000

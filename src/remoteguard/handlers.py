@@ -507,32 +507,90 @@ def knit_services(tokens: list[Token]) -> frozenset[str]:
     nc = [t for t in tokens if t.kind != "comment"]
     names: set[str] = set()
     for i, tok in enumerate(nc):
-        if tok.kind != "name" or tok.value != "CreateService":
-            continue
-        if i + 1 >= len(nc):
-            continue
-        nxt = nc[i + 1]
-        if not (nxt.kind == "string" or (nxt.kind == "op" and nxt.value in ("(", "{"))):
-            continue
-        s = _call_chain_start(nc, i)
-        if s < 2 or not _is(nc[s - 1], "="):
-            continue
-        # `local S: Knit.Service = ...` names S right after `local`, before the annotation.
-        name: Token | None = nc[s - 2]
-        if name.kind != "name" or (
-            s >= 3 and nc[s - 3].kind == "op" and nc[s - 3].value in (".", ":", "&", "|")
-        ):
-            name = None
-            for j in range(s - 3, max(-1, s - 2 - _MAX_SERVICE_LOOKBACK), -1):
-                if _is(nc[j], "local"):
-                    if _is(nc[j + 2], ":"):
-                        name = nc[j + 1]
-                    break
-                if nc[j].kind == "keyword" or (nc[j].kind == "op" and nc[j].value in ("=", ";")):
-                    break
-        if name is not None and name.kind == "name":
-            names.add(name.value)
+        if tok.kind == "name" and tok.value == "CreateService":
+            name = _service_name_at(nc, i)
+            if name is not None:
+                names.add(name)
     return frozenset(names)
+
+
+def _service_name_at(nc: list[Token], i: int) -> str | None:
+    """nc[i] is `CreateService`: the name its result is assigned to, or None."""
+    if i + 1 >= len(nc):
+        return None
+    nxt = nc[i + 1]
+    if not (nxt.kind == "string" or (nxt.kind == "op" and nxt.value in ("(", "{"))):
+        return None
+    s = _call_chain_start(nc, i)
+    if s < 2 or not _is(nc[s - 1], "="):
+        return None
+    # `local S: Knit.Service = ...` names S right after `local`, before the annotation.
+    name: Token | None = nc[s - 2]
+    if name.kind != "name" or (
+        s >= 3 and nc[s - 3].kind == "op" and nc[s - 3].value in (".", ":", "&", "|")
+    ):
+        name = None
+        for j in range(s - 3, max(-1, s - 2 - _MAX_SERVICE_LOOKBACK), -1):
+            if _is(nc[j], "local"):
+                if _is(nc[j + 2], ":"):
+                    name = nc[j + 1]
+                break
+            if nc[j].kind == "keyword" or (nc[j].kind == "op" and nc[j].value in ("=", ";")):
+                break
+    return name.value if name is not None and name.kind == "name" else None
+
+
+def _client_table_functions(nc: list[Token]) -> dict[int, str]:
+    """Functions written as entries of the `Client` table inside a CreateService call,
+    `CreateService { Client = { Buy = function(self, player) ... end } }`, found in one pass:
+    index of `function` -> display name such as `ShopService.Client.Buy`."""
+    spend(len(nc))
+    found: dict[int, str] = {}
+    stack: list[tuple[str, str] | None] = []  # per open bracket: ("service", name), ("client", name) or None
+    for k, tok in enumerate(nc):
+        if tok.kind == "op" and tok.value == "{":
+            tag = None
+            call = k - 1 if k >= 1 and nc[k - 1].kind == "name" else (
+                k - 2 if k >= 2 and _is(nc[k - 1], "(") else -1)
+            if call >= 0 and nc[call].kind == "name" and nc[call].value == "CreateService":
+                service = _service_name_at(nc, call)
+                tag = ("service", service) if service is not None else None
+            elif (
+                stack and stack[-1] is not None and stack[-1][0] == "service" and k >= 3
+                and _is(nc[k - 1], "=") and nc[k - 2].kind == "name" and nc[k - 2].value == "Client"
+                and (_is(nc[k - 3], "{") or _is(nc[k - 3], ",") or _is(nc[k - 3], ";"))
+            ):
+                tag = ("client", stack[-1][1])
+            stack.append(tag)
+        elif tok.kind == "op" and tok.value in ("(", "["):
+            stack.append(None)
+        elif tok.kind == "op" and tok.value in (")", "]", "}"):
+            if stack:
+                stack.pop()
+        elif _is(tok, "function") and stack and stack[-1] is not None and stack[-1][0] == "client":
+            key = _entry_key(nc, k)
+            if key is not None:
+                found[k] = f"{stack[-1][1]}.Client.{key}"
+    return found
+
+
+def _entry_key(nc: list[Token], f: int) -> str | None:
+    """The plain key of a table entry whose value is the `function` at nc[f]: `Buy = function`
+    or `["Buy"] = function`, right after `{`, `,` or `;`."""
+    if f < 3 or not _is(nc[f - 1], "="):
+        return None
+    if nc[f - 2].kind == "name":
+        key, start = nc[f - 2].value, f - 2
+    elif _is(nc[f - 2], "]") and nc[f - 3].kind == "string" and f >= 4 and _is(nc[f - 4], "["):
+        key, start = nc[f - 3].value.strip("\"'"), f - 4
+    else:
+        return None
+    if start < 1 or not (_is(nc[start - 1], "{") or _is(nc[start - 1], ",") or _is(nc[start - 1], ";")):
+        return None
+    return key if _PLAIN_KEY.match(key) else None
+
+
+_PLAIN_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
 def uses_knit(tokens: list[Token]) -> bool:
@@ -581,6 +639,7 @@ def find_handlers(
     handlers: list[Handler] = []
     shadowed: frozenset[str] | None = None
     field_functions: dict[str, int] | None = None
+    client_entries: dict[int, str] | None = None
     services = knit_services(nc)
     knit = bool(services)
     for i, tok in enumerate(nc):
@@ -591,10 +650,17 @@ def find_handlers(
         if knit and _is(tok, "function"):
             # A method on a Knit service's Client table is callable by any player.
             method = _knit_method(nc, i, services)
-            if method is None:
-                continue
-            remote, colon = method
-            kind, arg, drop_self = "invoke", i, not colon
+            if method is not None:
+                remote, colon = method
+                kind, arg, drop_self = "invoke", i, not colon
+            else:
+                # `Client = { Buy = function(self, player, ...) ... end }` inside CreateService.
+                if client_entries is None:
+                    client_entries = _client_table_functions(nc)
+                remote = client_entries.get(i)
+                if remote is None:
+                    continue
+                kind, arg, drop_self = "invoke", i, True
         elif (
             knit and tok.kind == "name" and tok.value == "Client"
             and _knit_owner(nc, i, services)
@@ -614,6 +680,16 @@ def find_handlers(
             # `Service.Client.Method = function(self, player, ...)`.
             remote = f"{nc[i - 2].value}.Client.{nc[i + 2].value}"
             kind, arg, drop_self = "invoke", i + 4, True
+        elif (
+            knit and tok.kind == "name" and tok.value == "Client"
+            and _knit_owner(nc, i, services, allow_self=False)
+            and i + 6 < len(nc) and _is(nc[i + 1], "[") and nc[i + 2].kind == "string"
+            and _is(nc[i + 3], "]") and _is(nc[i + 4], "=") and _is(nc[i + 5], "function")
+            and _PLAIN_KEY.match(nc[i + 2].value.strip("\"'"))
+        ):
+            # `Service.Client["Method"] = function(self, player, ...)`.
+            remote = f"{nc[i - 2].value}.Client.{nc[i + 2].value.strip(chr(34) + chr(39))}"
+            kind, arg, drop_self = "invoke", i + 5, True
         elif tok.kind != "name" or tok.value not in ("OnServerEvent", "OnServerInvoke"):
             continue
         elif i < 2 or not _is(nc[i - 1], "."):
