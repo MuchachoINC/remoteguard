@@ -513,3 +513,155 @@ def is_guarded(body: list[Token], param: str, use_index: int, kind: str) -> bool
     if mapped < 0:
         return False
     return check(nc, param, mapped, kind)
+
+
+# --- fixed lookup tables ---------------------------------------------------------------
+
+
+def _constructor_keys_are_strings(nc: list[Token], k: int) -> int | None:
+    """Index of the `}` closing the table constructor at nc[k] when every entry has a string
+    key (`name = v` or `["text"] = v`) and there is at least one, else None."""
+    depth = 0
+    entry_start = True
+    entries = 0
+    for j in range(k, len(nc)):
+        spend()
+        tok = nc[j]
+        if is_op(tok, "(", "[", "{"):
+            if depth == 1 and entry_start:
+                if not (is_op(tok, "[") and at(nc, j + 1) is not None and nc[j + 1].kind == "string"
+                        and is_op(at(nc, j + 2), "]") and is_op(at(nc, j + 3), "=")):
+                    return None  # a positional value or a computed key
+                entries += 1
+                entry_start = False
+            depth += 1
+        elif is_op(tok, ")", "]", "}"):
+            depth -= 1
+            if depth == 0:
+                return j if entries else None
+        elif depth == 1 and is_op(tok, ",", ";"):
+            entry_start = True
+        elif depth == 1 and entry_start:
+            if not (tok.kind == "name" and is_op(at(nc, j + 1), "=")):
+                return None
+            entries += 1
+            entry_start = False
+    return None
+
+
+def fixed_tables_for_file(tokens: list[Token]) -> frozenset[str]:
+    """Locals assigned a constructor with only string keys and otherwise only read by key.
+
+    Any other appearance of the name (passed on, reassigned, written through, a method call,
+    a second declaration or a parameter of the same name) rules the table out.
+    """
+    spend(len(tokens))
+    nc = [t for t in tokens if t.kind != "comment"]
+    candidates: dict[str, int] = {}
+    for i, tok in enumerate(nc):
+        if tok.kind != "name" or is_op(at(nc, i - 1), ".", ":"):
+            continue
+        if tok.value in candidates:
+            continue  # a second `local T` is a bare appearance and rules T out below
+        if not is_op(at(nc, i - 1), "local") or is_op(at(nc, i + 1), ","):
+            continue
+        j = i + 1
+        if is_op(at(nc, j), ":"):  # `local T: {[string]: Item} = {`
+            depth = 0
+            while j < len(nc) and j < i + 64 and not (depth == 0 and is_op(nc[j], "=")):
+                if is_op(nc[j], "(", "[", "{", "<"):
+                    depth += 1
+                elif is_op(nc[j], ")", "]", "}", ">"):
+                    depth -= 1
+                j += 1
+        if is_op(at(nc, j), "=") and is_op(at(nc, j + 1), "{"):
+            close = _constructor_keys_are_strings(nc, j + 1)
+            nxt = at(nc, close + 1) if close is not None else None
+            if close is not None and not (nxt is not None and nxt.kind == "op" and nxt.value not in (";",) or is_op(nxt, "and", "or")):
+                candidates[tok.value] = i
+    places: dict[str, list[int]] = {name: [] for name in candidates}
+    for i, tok in enumerate(nc):  # one pass, so many tables in a large file stay linear
+        if tok.kind == "name" and tok.value in places and i != candidates[tok.value] and not is_op(at(nc, i - 1), ".", ":"):
+            places[tok.value].append(i)
+    fixed = set()
+    for name, found in places.items():
+        ok = True
+        reads = 0
+        for i in found:
+            spend()
+            if is_op(at(nc, i + 1), "["):
+                close = _close_square(nc, i + 1)
+                if close is None or is_op(at(nc, close + 1), "=", "+=", "-=", "*=", "/=", "..=", "%=", "^=", "//="):
+                    ok = False
+                    break
+            elif is_op(at(nc, i + 1), ".") and at(nc, i + 2) is not None and nc[i + 2].kind == "name":
+                if is_op(at(nc, i + 3), "=", "+=", "-=", "*=", "/=", "..=", "%=", "^=", "//="):
+                    ok = False
+                    break
+            else:
+                ok = False  # passed on, reassigned, a method call or a shadowing name
+                break
+            reads += 1
+        if ok and reads:
+            fixed.add(name)
+    return frozenset(fixed)
+
+
+def _close_square(nc: list[Token], k: int) -> int | None:
+    depth = 0
+    for j in range(k, len(nc)):
+        spend()
+        if is_op(nc[j], "(", "[", "{"):
+            depth += 1
+        elif is_op(nc[j], ")", "]", "}"):
+            depth -= 1
+            if depth == 0:
+                return j if is_op(nc[j], "]") else None
+    return None
+
+
+def lookup_guarded(nc: list[Token], p: str, u: int, fixed: frozenset[str]) -> bool:
+    """`local item = T[p]` followed directly by `if not item then ... return end` in the same
+    block, with T a fixed table, covers later uses of p in that block: p is one of T's string keys."""
+    if not fixed:
+        return False
+    table = _table(nc)
+    key = ("lookup", p)
+    if key not in table:
+        table[key] = _lookup_spans(nc, p, fixed)
+    return any(start < u < stop for start, stop in table[key])
+
+
+def _lookup_spans(nc: list[Token], p: str, fixed: frozenset[str]) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    spend(len(nc))
+    for i, tok in enumerate(nc):
+        if not (is_op(tok, "local") and at(nc, i + 1) is not None and nc[i + 1].kind == "name"
+                and is_op(at(nc, i + 2), "=") and at(nc, i + 3) is not None and nc[i + 3].value in fixed
+                and nc[i + 3].kind == "name" and is_op(at(nc, i + 4), "[") and at(nc, i + 5) is not None
+                and nc[i + 5].kind == "name" and nc[i + 5].value == p and is_op(at(nc, i + 6), "]")
+                and stmt_start(nc, i)):
+            continue
+        item = nc[i + 1].value
+        f = i + 7
+        if not (at(nc, f) is not None and nc[f].kind == "keyword" and nc[f].value == "if" and stmt_start(nc, f)):
+            continue  # the check must be the next statement
+        cond = nc[f + 1 : f + 4]
+        then = f + 3
+        if not (len(cond) == 3 and is_op(cond[0], "not") and cond[1].value == item and cond[1].kind == "name"
+                and is_op(cond[2], "then")):
+            left, right = at(nc, f + 1), at(nc, f + 3)
+            if not (is_op(at(nc, f + 2), "==") and is_op(at(nc, f + 4), "then") and left is not None and right is not None
+                    and ((left.kind == "name" and left.value == item and _is_nil(right))
+                         or (_is_nil(left) and right.kind == "name" and right.value == item))):
+                continue
+            then = f + 4
+        end = match_block_end(nc, f)
+        parts = _parts(nc, f, then, end)
+        if not parts or len(parts) != 1 or not _ends_with_exit(nc, parts[0][2], parts[0][3]):
+            continue
+        stop = _cover_limit(nc, p, f, end)
+        if stop > end:
+            spans.append((end, stop))
+    return spans
+

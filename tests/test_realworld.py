@@ -211,6 +211,21 @@ def test_long_line_of_typed_locals_scans_quickly():
         assert time.monotonic() - started < 10
 
 
+def test_many_fixed_tables_stay_within_the_work_limit():
+    from remoteguard.config import Config
+    from remoteguard.scan import scan_path
+    import tempfile
+
+    tables = "".join(f"local T{i} = {{ a = 1 }}\nlocal v{i} = T{i}.a\n" for i in range(5_000))
+    src = tables + "R.OnServerInvoke = function(player, id)\n  local item = T1[id]\n  if not item then return end\n  return id .. 'x'\nend\n"
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "tables.luau"
+        path.write_text(src, encoding="utf-8")
+        result = scan_path(path, Config())
+    assert not result.warnings
+    assert result.handlers == 1 and not [f for f in result.findings if f.rule == "RG001"]
+
+
 def test_many_checked_attribute_reads_stay_within_the_work_limit():
     from remoteguard.config import Config
     from remoteguard.scan import scan_path

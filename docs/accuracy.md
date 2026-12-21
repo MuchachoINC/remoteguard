@@ -38,7 +38,7 @@ Fixed miss:
 
 - `remote.OnServerInvoke = Shop.processPurchase`, with `function Shop.processPurchase` defined further down the file, was not seen as a handler. It is now, when the table and the function are each defined once in the file.
 
-Of the five high findings left, four are real: a client can destroy any instance it names, place an explosion anywhere, send a value that breaks a length check, and pass an unchecked payload into item code. The fifth is the shop handler above: it looks the item name up in a fixed table and returns when it is missing, which is a real check that RemoteGuard does not recognize yet. Trusting table lookups safely needs more care (the table must be a fixed local table with no fallback), so it is left for a later release and kept as a known false alarm in the tests.
+Of the five high findings left, four are real: a client can destroy any instance it names, place an explosion anywhere, send a value that breaks a length check, and pass an unchecked payload into item code. The fifth is the shop handler above: it looks the item name up in a fixed table and returns when it is missing, which is a real check that 0.2.0 did not recognize. The next release recognizes it when the table is a local built with only string keys, is only ever read by key, and the missing-item check that returns is the very next statement. Any other use of the table, such as writing to it, passing it on or giving it a metatable, keeps the finding (`tests/fixtures/realworld/lookup_table_checked.luau` and `lookup_table_unproven.luau`).
 
 ## Known false alarms at low severity
 
