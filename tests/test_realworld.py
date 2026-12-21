@@ -279,3 +279,22 @@ def test_assignment_check_reads_a_long_line_once():
     assert _assigned_after(same_line, "p", 0)
     field = [t for t in tokenize("print(t.p)\nt.p = 2\n") if t.kind != "comment"]
     assert not _assigned_after(field, "p", 0)
+
+
+def test_long_parent_fallbacks_stay_within_the_work_limit():
+    from remoteguard.config import Config
+    from remoteguard.scan import scan_path
+    import tempfile
+
+    tail = " or ".join(["workspace"] * 3_000)
+    src = (
+        "R.OnServerEvent:Connect(function(player, parent)\n"
+        f"  Instance.new(\"Part\", parent or {tail})\n"
+        "end)\n"
+    )
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "fallback.luau"
+        path.write_text(src, encoding="utf-8")
+        result = scan_path(path, Config())
+    assert not result.warnings
+    assert ("RG003", 2) in {(f.rule, f.line) for f in result.findings}

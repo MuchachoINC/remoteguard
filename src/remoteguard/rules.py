@@ -291,10 +291,14 @@ def _new_instance_parent(nc: list[Token], u: int) -> bool:
     if not is_op(at(nc, u - 1), ",", "("):
         return False
     lo = hi = u
+    tail = False
     while True:
         spend()
         while is_op(at(nc, hi + 1), "::"):
             hi = _cast_end(nc, hi + 1)
+        # `p or workspace`: when the client sends an object, it is the parent.
+        if not tail and _is_keyword(at(nc, hi + 1), "or"):
+            hi, tail = _or_tail_end(nc, hi + 1), True
         # A `(` after `,` or `(` groups; the tokens up to hi are balanced, so a `)` next closes it.
         if is_op(at(nc, lo - 1), "(") and is_op(at(nc, lo - 2), ",", "(") and is_op(at(nc, hi + 1), ")"):
             lo, hi = lo - 1, hi + 1
@@ -304,6 +308,29 @@ def _new_instance_parent(nc: list[Token], u: int) -> bool:
         return False
     k = next(enclosing_parens(nc, lo), None)
     return k is not None and callee(nc, k) == "Instance.new" and _arg_index_in(nc, k, lo) == 1
+
+
+def _is_keyword(tok: Token | None, value: str) -> bool:
+    return tok is not None and tok.kind == "keyword" and tok.value == value
+
+
+def _or_tail_end(nc: list[Token], k: int) -> int:
+    """nc[k] is `or`: the last token of the expression it starts, up to the `,` or `)` that ends it."""
+    depth = 0
+    x = k + 1
+    while x < len(nc):
+        spend()
+        tok = nc[x]
+        if is_op(tok, "(", "[", "{"):
+            depth += 1
+        elif is_op(tok, ")", "]", "}"):
+            if depth == 0:
+                break
+            depth -= 1
+        elif depth == 0 and is_op(tok, ","):
+            break
+        x += 1
+    return x - 1
 
 
 def _arg_index(nc: list[Token], u: int) -> int:
