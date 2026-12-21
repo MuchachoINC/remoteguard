@@ -466,10 +466,12 @@ def test_many_table_functions_in_a_knit_file_stay_within_the_work_limit():
     assert result.handlers == 3_000
 
 
-def test_functions_inside_a_client_function_body_are_not_handlers():
+@pytest.mark.parametrize("returns", ["", ": Array<number>", ": Map<string, number>", ": (number) -> ()"])
+def test_functions_inside_a_client_function_body_are_not_handlers(returns):
     src = (
         "local S = Knit.CreateService { Client = {\n"
-        "  Buy = function(self, player)\n    local helper; helper = function(self, player, amount)\n"
+        f"  Buy = function(self, player){returns}\n    if player then print(1) end\n"
+        "    local helper; helper = function(self, player, amount)\n"
         "      store.Value = amount\n    end\n  end,\n"
         "  [\"'Odd'\"] = function(self, player) end,\n"
         "  Sell = function(self, player, n) end,\n} }\n"

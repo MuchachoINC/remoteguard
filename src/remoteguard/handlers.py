@@ -575,7 +575,8 @@ def _client_table_functions(nc: list[Token]) -> dict[int, str]:
             if key is not None:
                 found[k] = f"{stack[-1][1]}.Client.{key}"
             # Skip the body: a function value's own statements are not entries of the table.
-            k = max(k, match_block_end(nc, k))
+            parsed = _parse_function(nc, k)  # a return type such as `Array<number>` must not end it early
+            k = max(k, match_block_end(nc, k, header_end=parsed[1] if parsed else None))
     return found
 
 
