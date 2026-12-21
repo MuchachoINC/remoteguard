@@ -11,7 +11,7 @@ from remoteguard.config import Config, inline_suppressions, is_suppressed
 from remoteguard.fileio import InputTooLarge, is_link, read_regular
 from remoteguard.handlers import AnalysisLimit, analysis_budget, find_handlers, spend, uses_knit
 from remoteguard.rojo import SOURCE_EXTENSIONS, project_entry
-from remoteguard.rules import Finding, analyze, functions_for_file
+from remoteguard.rules import Finding, analyze, functions_for_file, tag_services_for_file
 from remoteguard.tokenizer import Token, tokenize_with_warnings
 
 
@@ -169,9 +169,10 @@ def _analyze_source(result: ScanResult, config: Config, relative: str, source_li
         return
     directives = inline_suppressions(tokens)
     local_functions = functions_for_file(tokens)
+    tag_services = tag_services_for_file(tokens)
     seen: set[tuple[str, str, int, str, str]] = set()
     for handler in handlers:
-        findings = analyze(handler, source_lines, local_functions=local_functions)
+        findings = analyze(handler, source_lines, local_functions=local_functions, tag_services=tag_services)
         result.handlers += 1
         for finding in findings:
             if finding.rule in config.ignore or is_suppressed(

@@ -99,12 +99,14 @@ def functions_for_file(tokens: list[Token]) -> dict:
 
 
 class _Ctx:
-    def __init__(self, handler: Handler, source_lines: list[str], local_functions: dict | None) -> None:
+    def __init__(self, handler: Handler, source_lines: list[str], local_functions: dict | None,
+                 tag_services: frozenset[str] | None = None) -> None:
         self.h = handler
         self.nc = strip(handler.body)
         self.lines = source_lines
         self.locals = _file_functions("\n".join(source_lines)) if local_functions is None else local_functions
         self.findings: list[Finding] = []
+        self.tag_services = tag_services
 
     def add(self, rule: str, line: int, message: str, hint: str, severity: str | None = None) -> None:
         text = self.lines[line - 1].strip() if 0 < line <= len(self.lines) else ""
@@ -146,13 +148,77 @@ def _unknown_callee(ctx: _Ctx, u: int) -> str | None:
 
 # --- RG003 / RG001 -------------------------------------------------------------------
 
+_TAG_SERVICE = "CollectionService"
+
+
+def _is_tag_service_expr(nc: list[Token], i: int) -> int | None:
+    """Index after `game:GetService("CollectionService")` or `game.CollectionService` starting at nc[i]."""
+    if not (at(nc, i) is not None and nc[i].kind == "name" and nc[i].value == "game") or is_op(at(nc, i - 1), ".", ":"):
+        return None  # `Knit.GetService(...)` or `self.game` is something else
+    if is_op(at(nc, i + 1), ".") and at(nc, i + 2) is not None and nc[i + 2].value == _TAG_SERVICE:
+        return i + 3
+    name = at(nc, i + 4)
+    if (is_op(at(nc, i + 1), ":") and at(nc, i + 2) is not None and nc[i + 2].value == "GetService"
+            and is_op(at(nc, i + 3), "(") and name is not None and name.kind == "string"
+            and name.value[1:-1] == _TAG_SERVICE and is_op(at(nc, i + 5), ")")):
+        return i + 6
+    return None
+
+
+def tag_services_for_file(tokens: list[Token]) -> frozenset[str]:
+    """`CollectionService` plus every local the file assigns the service itself to."""
+    spend(len(tokens))
+    nc = [t for t in tokens if t.kind != "comment"]
+    names = {_TAG_SERVICE}
+    for i, tok in enumerate(nc):
+        if not is_op(tok, "=") or i < 2 or nc[i - 1].kind != "name":
+            continue
+        end = _is_tag_service_expr(nc, i + 1)
+        if end is None or is_op(at(nc, end), ".", "[", ":"):
+            continue  # something is chained after the service, so the local is not the service
+        j = i - 1
+        if is_op(at(nc, j - 1), ":"):
+            j -= 2  # `local Tags: CollectionService = ...`
+        if j >= 1 and nc[j].kind == "name" and is_op(nc[j - 1], "local"):
+            names.add(nc[j].value)
+    return frozenset(names)
+
+
+def _tag_service_names(ctx: _Ctx) -> frozenset[str]:
+    if ctx.tag_services is None:
+        ctx.tag_services = tag_services_for_file(tokenize("\n".join(ctx.lines)))
+    return ctx.tag_services
+
+
+def _service_tag_read(ctx: _Ctx, u: int) -> str | None:
+    """Method name when nc[u] is the object in `CollectionService:HasTag(obj, ...)` or `:GetTags(obj)`.
+
+    The receiver must be the service, because `part:HasTag(tag)` takes a tag name there instead.
+    """
+    nc = ctx.nc
+    if not (is_op(at(nc, u - 1), "(") and is_op(at(nc, u + 1), ",", ")", "::")):
+        return None  # only the whole first argument, with or without a cast
+    method = at(nc, u - 2)
+    if method is None or method.kind != "name" or method.value not in ("HasTag", "GetTags") or not is_op(at(nc, u - 3), ":"):
+        return None
+    receiver = at(nc, u - 4)
+    if receiver is None:
+        return None
+    if receiver.kind == "name":
+        plain = not is_op(at(nc, u - 5), ".", ":")
+        return method.value if plain and receiver.value in _tag_service_names(ctx) else None
+    inline = is_op(receiver, ")") and _is_tag_service_expr(nc, u - 9) == u - 3
+    return method.value if inline else None
+
+
 def _rg003(ctx: _Ctx, p: str) -> bool:
     nc = ctx.nc
     weak: tuple[int, str] | None = None  # first medium finding, kept in case no high one follows
     for u in uses(nc, p):
         nxt = at(nc, u + 2)
         member = is_op(at(nc, u + 1), ".", ":") and nxt is not None and nxt.value in _INSTANCE_MEMBERS
-        read = is_op(at(nc, u + 1), ":") and nxt is not None and nxt.value in _INSTANCE_READS
+        read = nxt.value if is_op(at(nc, u + 1), ":") and nxt is not None and nxt.value in _INSTANCE_READS else None
+        read = read or _service_tag_read(ctx, u)
         parent = _new_instance_parent(nc, u)
         if not (member or read or parent) or (weak and not member) or check(nc, p, u, "instance"):
             continue
@@ -161,12 +227,12 @@ def _rg003(ctx: _Ctx, p: str) -> bool:
                     f"Check {p}:IsA(...) and {p}:IsDescendantOf(...) before using it.")
             return True
         if weak is None:
-            weak = (u, "read" if read else "parent")
+            weak = (u, read or "")
     if weak is None:
         return False
-    u, what = weak
-    if what == "read":
-        ctx.add("RG003", nc[u].line, f"Client-supplied '{p}' is read with {nc[u + 2].value}() without an ownership or class check, so the client chooses which object's data the server trusts.",
+    u, read = weak
+    if read:
+        ctx.add("RG003", nc[u].line, f"Client-supplied '{p}' is read with {read}() without an ownership or class check, so the client chooses which object's data the server trusts.",
                 f"Check {p}:IsA(...) and {p}:IsDescendantOf(...) before trusting what it reports.", "medium")
     else:
         ctx.add("RG003", nc[u].line, f"Client-supplied '{p}' is the parent of a new Instance without an ownership or class check, so the client chooses where it goes.",
@@ -431,9 +497,10 @@ def _rg007(ctx: _Ctx) -> None:
                 "The first parameter is always the calling player; never trust a player passed by the client.")
 
 
-def analyze(handler: Handler, source_lines: list[str], *, local_functions: dict | None = None) -> list[Finding]:
+def analyze(handler: Handler, source_lines: list[str], *, local_functions: dict | None = None,
+            tag_services: frozenset[str] | None = None) -> list[Finding]:
     spend(max(1, len(handler.params) - 1) * len(handler.body))
-    ctx = _Ctx(handler, source_lines, local_functions)
+    ctx = _Ctx(handler, source_lines, local_functions, tag_services)
     client = handler.params[1:]
     for p in client:
         _rg004(ctx, p)

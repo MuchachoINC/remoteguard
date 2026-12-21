@@ -115,6 +115,47 @@ def test_repeated_casts_outside_a_call_stay_within_the_work_limit():
     assert not result.warnings
 
 
+def test_tag_service_lookup_is_paid_once_per_file():
+    from remoteguard.config import Config
+    from remoteguard.scan import scan_path
+    import tempfile
+
+    handler = (
+        "R{i}.OnServerEvent:Connect(function(player, chest)\n"
+        "  if typeof(chest) ~= 'Instance' then return end\n"
+        "  if Tags:HasTag(chest, 'Chest') then rewards.give(player) end\nend)\n"
+    )
+    padding = "local filler = {" + ", ".join(f"'{n}'" for n in range(150_000)) + "}\n"
+    src = (
+        "local Tags = game:GetService('CollectionService')\n" + padding
+        + "".join(handler.replace("{i}", str(i)) for i in range(40))
+        + "Last.OnServerEvent:Connect(function(player, obj)\n  obj.Parent = nil\nend)\n"
+    )
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "big.luau"
+        path.write_text(src, encoding="utf-8")
+        result = scan_path(path, Config())
+    assert not result.warnings
+    assert result.handlers == 41
+    assert ("RG003", "high", "Last") in {(f.rule, f.severity, f.remote) for f in result.findings}
+
+
+def test_long_line_of_typed_locals_scans_quickly():
+    import time
+
+    from remoteguard.config import Config
+    from remoteguard.scan import scan_path
+    import tempfile
+
+    src = "local x: " * 12_000 + "\nR.OnServerEvent:Connect(function(player, chest)\n  Tags:HasTag(chest, 'T')\nend)\n"
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "line.luau"
+        path.write_text(src, encoding="utf-8")
+        started = time.monotonic()
+        scan_path(path, Config())
+        assert time.monotonic() - started < 10
+
+
 def test_many_checked_attribute_reads_stay_within_the_work_limit():
     from remoteguard.config import Config
     from remoteguard.scan import scan_path
