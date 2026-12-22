@@ -540,3 +540,15 @@ def test_two_comparisons_before_an_if_expression_do_not_run_the_handler_into_the
         "local Shop = {}\nfunction Shop.reset()\n  store.Value = amount\nend\n", encoding="utf-8")
     result = scan_path(path, Config())
     assert (result.handlers, result.findings) == (1, [])
+
+
+@pytest.mark.parametrize("returns", ["", ": Array<number>"])
+@pytest.mark.parametrize("assign", ["local Client; Client = ", "local Client\n    Client = ", "t = 1; Client = "])
+def test_a_client_table_built_inside_a_service_function_is_not_the_services(assign, returns):
+    src = (
+        "local S = Knit.CreateService {\n"
+        f"  Make = function(){returns}\n    if ready then print(1) end\n    {assign}"
+        "{ Fake = function(self, player, amount) store.Value = amount end }\n    return Client\n  end,\n"
+        "  Client = { Buy = function(self, player, amount) store.Value = amount end },\n}\n"
+    )
+    assert [h.remote for h in _handlers(src)] == ["S.Client.Buy"]

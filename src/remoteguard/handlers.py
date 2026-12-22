@@ -634,8 +634,8 @@ def _client_table_functions(nc: list[Token]) -> dict[int, str]:
         elif tok.kind == "op" and tok.value in (")", "]", "}"):
             if stack:
                 stack.pop()
-        elif _is(tok, "function") and stack and stack[-1] is not None and stack[-1][0] == "client":
-            key = _entry_key(nc, k)
+        elif _is(tok, "function") and stack and stack[-1] is not None:
+            key = _entry_key(nc, k) if stack[-1][0] == "client" else None
             if key is not None:
                 found[k] = f"{stack[-1][1]}.Client.{key}"
             # Skip the body: a function value's own statements are not entries of the table.
