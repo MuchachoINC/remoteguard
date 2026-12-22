@@ -8,6 +8,11 @@ updates:
     # upstream version has time to be noticed and pulled.
     cooldown:
       default-days: 7
+    # init, analyze and upload-sarif must run the same version, so bump them in one PR.
+    groups:
+      codeql-action:
+        patterns:
+          - "github/codeql-action/*"
   - package-ecosystem: pip
     directory: /
     schedule:
