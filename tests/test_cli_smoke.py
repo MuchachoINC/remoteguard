@@ -5,4 +5,4 @@ from remoteguard.cli import main
 
 def test_version_flag(capsys):
     assert main(["--version"]) == 0
-    assert capsys.readouterr().out.strip() == "remoteguard 0.2.0"
+    assert capsys.readouterr().out.strip() == "remoteguard 0.3.0"

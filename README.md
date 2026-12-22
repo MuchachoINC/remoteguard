@@ -169,7 +169,7 @@ jobs:
 
 To upload SARIF to GitHub code scanning, set `upload-sarif: "true"` and grant the job `security-events: write` where code scanning is enabled. The action also exposes the local report path as `sarif-file`.
 
-To adopt the action in a game that already has findings, record them once from the repository root with the same path the action scans, commit the file, and pass it as `baseline` (available in the next release after v0.2.0):
+To adopt the action in a game that already has findings, record them once from the repository root with the same path the action scans, commit the file, and pass it as `baseline` (v0.3.0 and later):
 
 ```
 remoteguard scan ./src --write-baseline remoteguard-baseline.json
