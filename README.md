@@ -127,7 +127,7 @@ RemoteGuard ships a [pre-commit](https://pre-commit.com) hook from v0.2.0 onward
 ```yaml
 repos:
   - repo: https://github.com/MuchachoINC/remoteguard
-    rev: v0.2.0
+    rev: v0.3.0
     hooks:
       - id: remoteguard
 ```
@@ -143,7 +143,7 @@ When a commit touches a `.lua` or `.luau` file (any letter case), the hook runs 
 
 ## GitHub Actions
 
-Pin the action to a release commit and give the exact package version and the SHA-256 of its PyPI wheel. The values below are for v0.2.0. The action scans within the checkout and uses strict mode.
+Pin the action to a release commit and give the exact package version and the SHA-256 of its PyPI wheel. The values below are for v0.3.0. The action scans within the checkout and uses strict mode.
 
 ```yaml
 name: RemoteGuard
@@ -159,10 +159,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: MuchachoINC/remoteguard@f5d272fb9da9121bb2f6332d13611125ce28a0c0 # v0.2.0
+      - uses: MuchachoINC/remoteguard@87448134717559c81d88bf4ef1e6db26390499f9 # v0.3.0
         with:
-          version: "0.2.0"
-          wheel-sha256: 90e451b34a1256082993f854127e16718a85c32d25b11be061f24313f29f056a
+          version: "0.3.0"
+          wheel-sha256: 5e666b2ae2bee89c42ec2a20743e1fafb3bcba49d9cb7c037c5323c4cd3bb9fc
           path: "./src"
           fail-on: "high"
 ```
