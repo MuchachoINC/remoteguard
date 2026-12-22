@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Findings that were missed
+
+- An `if` expression directly inside another, such as `local n = if a then 1 else if b then 2 else 3`, is read as part of the value. Before, the inner `if` was taken for a statement, so the handler seemed to end too late and a check could seem to cover code it doesn't.
+
 ### False alarms removed
 
 - RG001 follows a type check inside the expression that uses the value: `if type(x) == "number" then x else 0`, `type(x) == "table" and x or {}`, `typeof(x) ~= "string" or x == ""`, over several lines too. Only the part that is skipped when the check fails is covered. A use in the other branch, a check joined with `or`, and code after the expression keep the finding.

@@ -59,6 +59,7 @@ def _covered(source: str) -> str:
     ('x = typeof(other) == "number" and id', "n"),
     ('x = typeof(id.kind) == "number" and id', "n"),
     ('x = typeof(id) == kind and id', "n"),
+    ('x = typeof(id) == `{kind}` and id', "n"),
     ('x = typeof(id) == "nil" and id', "n"),
     # the expression ends where the next statement starts
     ('local ok = typeof(id) == "number" and ready\ngive(id)', "n"),
@@ -81,9 +82,16 @@ def _covered(source: str) -> str:
     ('id = type(id) == "table" and id or {}\nlocal n = if y then 1 elseif z then 2 else 3\ngive(id)', "YY"),
     ('if y then id = type(id) == "table" and id or {} else give(id) end', "Yn"),
     ('if y then id = type(id) == "table" and id or {} n = if z then 1 else 2 else give(id) end', "Yn"),
+    ('if y then id = type(id) == "table" and id or {} n = if z then if w then 1 else 2 else 3 else give(id) end', "Yn"),
+    ('if y then id = type(id) == "table" and id or {} n = if z then 1 else if w then 2 else 3 else give(id) end', "Yn"),
     ('id = type(id) == "table" and id or id\ngive(id)', "Ynn"),
     ('id = type(id) == "table" and id.kind or {}\ngive(id)', "Yn"),
+    ('id = if type(id) == "table" then (id).kind else {}\ngive(id)', "Yn"),
+    ('id = if type(id) == "table" then ((id :: any))[1] else {}\ngive(id)', "Yn"),
+    ('id = type(id) == "string" and id:lower() or ""\ngive(id)', "YY"),
     ('id = type(id) == "table" and id or {}\nid = raw\ngive(id)', "Yn"),
+    ('defer(function()\nid = raw end)\nid = type(id) == "table" and id or {}\nwait()\ngive(id)', "Yn"),
+    ('pcall(function()\nid = type(id) == "table" and id or {}\ngive(id) end)', "YY"),
     ('if y then id = type(id) == "table" and id or {} end\ngive(id)', "Yn"),
     ('give(id)\nid = type(id) == "table" and id or {}', "nY"),
     ('player.id = type(id) == "table" and id or {}\ngive(id)', "Yn"),
@@ -153,13 +161,13 @@ def test_a_covered_read_is_never_reached_with_the_wrong_type():
     assert covered_reads > 200  # the sample really holds covered reads
 
 
-@pytest.mark.parametrize("body, reported", [
-    ('local n = if type(id) == "number" then id else 0\nBank.give(player, n)', False),
-    ('local n = if type(id) == "number" then id else 0\nBank.give(player, id)', True),
-    ('id = type(id) == "table" and id or {}\nBank.give(player, id.item)', False),
+@pytest.mark.parametrize("body, lines", [
+    ('local n = if type(id) == "number" then id else 0\nBank.give(player, n)', []),
+    ('local n = if type(id) == "number" then id else 0\nBank.give(player, id)', [5]),
+    ('id = type(id) == "table" and id or {}\nBank.give(player, id.item)', []),
 ])
-def test_rg001_uses_the_check(body, reported, tmp_path):
+def test_rg001_uses_the_check(body, lines, tmp_path):
     target = tmp_path / "Shop.server.luau"
     target.write_text("local Bank = require(script.Bank)\nlocal remote = game.ReplicatedStorage.Buy\n"
                       f"remote.OnServerEvent:Connect(function(player, id)\n{body}\nend)\n", encoding="utf-8")
-    assert ("RG001" in {f.rule for f in scan_path(target, load_config(tmp_path)).findings}) is reported
+    assert [f.line for f in scan_path(target, load_config(tmp_path)).findings if f.rule == "RG001"] == lines

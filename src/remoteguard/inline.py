@@ -44,16 +44,22 @@ def _replaced(nc: list[Token], p: str, spans: tuple[list[int], list[int]]) -> tu
     """Where p holds the result of its last assignment, if that one reads p only where it has
     checked it: from there to the end of the block."""
     spend(len(nc))
-    k = next((k for k in range(len(nc) - 1, -1, -1) if nc[k].value == p and nc[k].kind == "name"
-              and is_op(at(nc, k + 1), "=") and stmt_start(nc, k) and not is_op(at(nc, k - 1), ".", ":")), None)
-    if k is None:
+    assigned = [k for k, tok in enumerate(nc) if tok.value == p and tok.kind == "name" and is_op(at(nc, k + 1), "=")
+                and stmt_start(nc, k) and not is_op(at(nc, k - 1), ".", ":")]
+    if not assigned:
         return 0, 0
+    callback = next((j for j, tok in enumerate(nc) if is_op(tok, "function")), len(nc))
+    if any(k > callback for k in assigned[:-1]):
+        return 0, 0  # an earlier callback assigns it too, and that can run later
+    k = assigned[-1]
     end, whole = _right(nc, k + 2)
     typed = {x + 2 for x in _typeof_calls(nc, p)}
     reads = [u for u in range(k + 2, end)
              if nc[u].value == p and nc[u].kind == "name" and not is_op(nc[u - 1], ".", ":") and u not in typed]
-    if not whole or not reads or not all(_inside(spans, u) and not is_op(at(nc, u + 1), ".", "[") for u in reads):
-        return 0, 0  # a field of a checked table can still be anything
+    if not whole or not reads or not all(_inside(spans, u) for u in reads):
+        return 0, 0
+    if any(is_op(nc[j], ".", "[") and (nc[j - 1].value == p or is_op(nc[j - 1], ")", "]", "}")) for j in range(k + 2, end)):
+        return 0, 0  # a field of a checked table, `p.x` or `(p :: any).x`, can still be anything
     return end, _cover_limit(nc, p, end, end - 1)
 
 
@@ -85,7 +91,7 @@ def _comparison(nc: list[Token], x: int) -> tuple[int, int, bool] | None:
     """(start, end, holds when true) of `typeof(p) == "T"` or `"T" ~= typeof(p)` around nc[x]."""
     for op, literal, a, b in ((x + 4, x + 5, x, x + 6), (x - 1, x - 2, x - 2, x + 4)):
         text = at(nc, literal)
-        if is_op(at(nc, op), "==", "~=") and text is not None and text.kind == "string":
+        if is_op(at(nc, op), "==", "~=") and text is not None and text.value[:1] in ("'", '"'):
             return None if text.value[1:-1] == "nil" else (a, b, nc[op].value == "==")
     return None
 

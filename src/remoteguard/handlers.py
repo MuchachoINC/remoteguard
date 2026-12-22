@@ -14,7 +14,7 @@ _CONNECT_METHODS = frozenset({"Connect", "Once", "ConnectParallel"})
 _MAX_HANDLER_NESTING = 500
 _OPENERS = frozenset({"function", "if", "do", "repeat"})
 # After these an `if` starts an expression (`x = if a then b else c`), not a block.
-_EXPR_KEYWORDS = frozenset({"return", "and", "or", "not", "in"})
+_EXPR_KEYWORDS = frozenset({"return", "and", "or", "not", "in", "if", "elseif", "while", "until"})
 # `?` only ends an optional type and `...` a value, so an `if` after them starts a statement.
 _NO_EXPR_OPS = frozenset({")", "]", "}", ";", "?", "..."})
 _PAIRS = {"(": ")", "[": "]", "{": "}"}
@@ -138,7 +138,40 @@ def is_expr_if(tokens: list[Token], i: int) -> bool:
         return not _closes_generic(tokens, p)
     if prev.kind == "op":
         return prev.value not in _NO_EXPR_OPS
+    if prev.kind == "keyword" and prev.value in ("then", "else"):
+        return p in _value_branches(tokens)
     return prev.kind == "keyword" and prev.value in _EXPR_KEYWORDS
+
+
+_branches_cache: list[tuple[list[Token], set[int]]] = []  # newest first
+
+
+def _value_branches(tokens: list[Token]) -> set[int]:
+    """Index of every `then` and `else` that belongs to an `if` expression, so that the second
+    `if` in `x = if a then if b then 1 else 2 else 3` is read as part of the value too."""
+    for seen, found in _branches_cache:
+        if seen is tokens:
+            return found
+    found: set[int] = set()
+    _branches_cache.insert(0, (tokens, found))
+    del _branches_cache[4:]
+    spend(len(tokens))
+    blocks: list[bool] = []  # what is open: True for an `if` expression waiting for its `else`
+    for i, tok in enumerate(tokens):
+        if tok.kind != "keyword":
+            continue
+        if tok.value == "if" and is_expr_if(tokens, i):  # asks only about branches already found
+            blocks.append(True)
+        elif tok.value in _OPENERS:
+            blocks.append(False)
+        elif tok.value in ("end", "until"):
+            while blocks and blocks.pop():
+                pass
+        elif tok.value in ("then", "else") and blocks and blocks[-1]:
+            found.add(i)
+            if tok.value == "else":
+                blocks.pop()
+    return found
 
 
 def match_block_end(
