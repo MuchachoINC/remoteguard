@@ -22,6 +22,7 @@ IS_NUMBER = 'if typeof(id) ~= "number" then return end\n'
 TAGS = 'local Tags = game:GetService("CollectionService")\n'
 GIVE = "\nBank.give(player, id)"
 PAY = "\nplayer.leaderstats.Coins.Value += id"
+POSITIVE = 'if typeof(id) ~= "number" or id <= 0 then return end\n'
 DESTROY = "\npart:Destroy()"
 
 
@@ -90,12 +91,42 @@ NEAR_RG002 = [
     'if typeof(id) ~= "number" or player.id > 5 then return end' + PAY,
     'if typeof(id) ~= "number" then return end\nother = math.clamp(id, 1, 5)' + PAY,
     'if typeof(id) ~= "number" then return end' + PAY + '\nid = math.clamp(id, 1, 5)',
+    # only zero and negative numbers are stopped
+    POSITIVE + PAY,
+    'if typeof(id) ~= "number" or id ~= id or 1 > id or id % 1 ~= 0 then return end' + PAY,
+    'if typeof(id) == "number" and id > 0 then' + PAY + ' end',
+    'assert(typeof(id) == "number" and id >= 1)' + PAY,
+    'if typeof(id) ~= "number" then return end\nif id < 0 then id = math.abs(id) end' + PAY,
+    POSITIVE + 'id = math.floor(id * 2)' + PAY,
+    POSITIVE + 'if player.leaderstats.Coins.Value <= 0 then return end' + PAY,
+    POSITIVE + 'if other == 1 then print(1) end' + PAY,
+    'if typeof(id) ~= "number" then return end\nlocal pay = id * 5\nif pay <= 0 then return end\n'
+    'player.leaderstats.Coins.Value += pay',
 ]
 REAL_RG002 = [
     'if typeof(id) ~= "number" or id < 1 or id > 5 then return end' + PAY,
     'if typeof(id) ~= "number" or 1 > id or 5 < id then return end' + PAY,
     'if typeof(id) ~= "number" then return end\nif id > 5 then id = 5 end' + PAY,
     'if typeof(id) ~= "number" then return end\nid = math.clamp(id, 1, 5)' + PAY,
+    # anything else that tests the value, or something worked out from it, may be the limit
+    POSITIVE + 'if id > 100 then return end' + PAY,
+    POSITIVE + 'if id > 100 then id = 100 end' + PAY,
+    POSITIVE + 'if player.leaderstats.Coins.Value < id then return end' + PAY,
+    POSITIVE + 'if player.leaderstats.Coins.Value - id < 0 then return end' + PAY,
+    POSITIVE + 'local cost = id * 5\nif coins < cost then return end' + PAY,
+    POSITIVE + 'local cost\ncost = id * 5\nif coins < cost then return end' + PAY,
+    POSITIVE + 'if not Bank.canAfford(player, id) then return end' + PAY,
+    POSITIVE + 'local ok, why = Bank.pay(player, id)\nif why then return end' + PAY,
+    POSITIVE + 'id = Bank.limit(id)' + PAY,
+    POSITIVE + 'id = if id > 5 then 5 else id' + PAY,
+    POSITIVE + 'id = id > 5 and 5 or id' + PAY,
+    POSITIVE + 'id = Bank.limit { id }' + PAY,
+    POSITIVE + 'id = 5' + PAY,
+    POSITIVE + 'player.leaderstats.Coins.Value += math.min(id, 5)',
+    'if typeof(id) == "number" and id > 0 and id <= 5 then' + PAY + ' end',
+    'if typeof(id) == "number" and id > 0 then print(1) else' + PAY + ' end',
+    'if typeof(id) == "number" and id <= 1 then' + PAY + ' end',
+    'if typeof(id) ~= "number" or id < 0 or id > 1 then return end' + PAY,
 ]
 
 NEAR_RG003 = [
@@ -252,3 +283,15 @@ def test_a_bound_on_the_parameters_own_field_of_the_same_name_counts(tmp_path):
         '  if typeof(amount.amount) ~= "number" or amount.amount < 1 or amount.amount > 5 then return end\n'
         "  stats.Coins.Value += amount.amount\nend)\n", encoding="utf-8")
     assert "RG002" not in {f.rule for f in scan_path(path, load_config(tmp_path)).findings}
+
+
+def test_the_message_says_which_limit_is_missing(tmp_path):
+    def message(body):
+        target = tmp_path / "Shop.server.luau"
+        target.write_text(SCRIPT.format(body=body), encoding="utf-8")
+        return next(f.message for f in scan_path(target, load_config(tmp_path)).findings if f.rule == "RG002")
+
+    assert message(IS_NUMBER + PAY) == "Client number 'id' reaches .Value without a range check."
+    assert message(POSITIVE + PAY) == "Client number 'id' reaches .Value with no upper limit."
+    assert message(POSITIVE + "local pay = id * 5\nplayer.leaderstats.Coins.Value += pay") == (
+        "Client number 'id' reaches .Value with no upper limit.")

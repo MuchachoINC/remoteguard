@@ -5,6 +5,7 @@ import re
 from functools import lru_cache
 from dataclasses import dataclass
 
+from remoteguard.bounds import only_lower_bound
 from remoteguard.guards import check, fixed_tables_for_file, inline_bound, lookup_guarded
 from remoteguard.handlers import Handler, _parse_function, match_block_end, spend
 from remoteguard.inline import inline_checked
@@ -463,6 +464,10 @@ def _number_checked(nc: list[Token], p: str, end: int) -> bool:
     return False
 
 
+def _bounded(nc: list[Token], p: str, u: int) -> bool:
+    return check(nc, p, u, "bound") and not only_lower_bound(nc, p, u)
+
+
 def _rg002(ctx: _Ctx, p: str) -> None:
     nc = ctx.nc
     if _non_number_typed(nc, p):
@@ -470,20 +475,22 @@ def _rg002(ctx: _Ctx, p: str) -> None:
     names = [(p, 0)]
     for u in uses(nc, p):
         alias = _alias(nc, u)
-        if alias and not check(nc, p, u, "bound"):
+        if alias and not _bounded(nc, p, u):
             names.append((alias[0], alias[1] + 1))
     hits = []
     for name, start in names:
         for u in uses(nc, name, start):
             sink = _sink(nc, u)
-            if sink and not inline_bound(nc, u) and not check(nc, name, u, "bound"):
-                hits.append((nc[u].line, sink, u))
+            if sink and not inline_bound(nc, u) and not _bounded(nc, name, u):
+                hits.append((nc[u].line, sink, u, any(check(nc, n, u, "bound") for n in (name, p))))
                 break
     if hits:
-        line, sink, index = min(hits)
+        line, sink, index, tested = min(hits)
         subject = "Client number" if _number_checked(nc, p, index) else "Client value"
-        ctx.add("RG002", line, f"{subject} '{p}' reaches {sink} without a range check.",
-                f"Clamp or bounds-check {p} (for example math.clamp) before using it.")
+        missing = "with no upper limit" if tested else "without a range check"
+        ctx.add("RG002", line, f"{subject} '{p}' reaches {sink} {missing}.",
+                f"Add `if not ({p} >= 1 and {p} <= LIMIT) then return end` with your own limits before using it. "
+                "That form also stops NaN, which math.clamp lets through.")
 
 
 # --- RG004 ---------------------------------------------------------------------------
