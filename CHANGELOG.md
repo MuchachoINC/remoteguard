@@ -11,6 +11,7 @@ Upgrading: handlers connected with lowercase `:connect` are checked for the firs
 
 ### False alarms removed
 
+- Findings in test files are reported as low instead of their usual severity, so they no longer fail CI at the default threshold. A test file is one named like `Shop.spec.luau` or `Shop.test.lua`, or one inside a lowercase `test`, `tests`, `spec`, `specs` or `__tests__` folder. Files mapped by a Rojo sourcemap keep their severity.
 - RG001 follows a type check inside the expression that uses the value: `if type(x) == "number" then x else 0`, `type(x) == "table" and x or {}`, `typeof(x) ~= "string" or x == ""`, over several lines too. Only the part that is skipped when the check fails is covered. A use in the other branch, a check joined with `or`, and code after the expression keep the finding.
 
 ## 0.3.0 (2026-12-22)
