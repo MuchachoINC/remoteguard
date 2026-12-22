@@ -21,8 +21,10 @@ A check inside the expression that uses the value counts too, for the part of th
 
 ```luau
 local count = if typeof(amount) == "number" then math.floor(amount) else 1
-payload = type(payload) == "table" and payload or {}
+local options = type(payload) == "table" and payload or {}
 ```
+
+Give the result a new name, as above. After `payload = type(payload) == "table" and payload or {}`, RG001 still reports the next use of `payload`.
 
 ## RG002
 

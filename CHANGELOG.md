@@ -9,7 +9,6 @@
 ### False alarms removed
 
 - RG001 follows a type check inside the expression that uses the value: `if type(x) == "number" then x else 0`, `type(x) == "table" and x or {}`, `typeof(x) ~= "string" or x == ""`, over several lines too. Only the part that is skipped when the check fails is covered. A use in the other branch, a check joined with `or`, and code after the expression keep the finding.
-- When the result of such an expression replaces the value, as in `payload = type(payload) == "table" and payload or {}`, RG001 trusts the new value until the block ends or it is assigned again.
 
 ## 0.3.0 (2026-12-22)
 

@@ -74,28 +74,10 @@ def _covered(source: str) -> str:
     # a function can run later, after the value changed
     ('x = typeof(id) == "number" and function() give(id) end', "n"),
     ('x = typeof(id) == "number" and f(function() give(id) end)', "n"),
-    ('id = type(id) == "table" and id or function() give(id) end\ngive(id)', "Ynn"),
-    ('id = type(id) == "table" and id or f(function() end, id)\ngive(id)', "Ynn"),
-    # the checked value replaces the raw one, until the block ends or it changes again
-    ('id = type(id) == "table" and id or {}\ngive(id)', "YY"),
-    ('id = if type(id) ~= "string" then nil else id\ngive(id)', "YY"),
-    ('id = type(id) == "table" and id or {}\nlocal n = if y then 1 elseif z then 2 else 3\ngive(id)', "YY"),
-    ('if y then id = type(id) == "table" and id or {} else give(id) end', "Yn"),
-    ('if y then id = type(id) == "table" and id or {} n = if z then 1 else 2 else give(id) end', "Yn"),
-    ('if y then id = type(id) == "table" and id or {} n = if z then if w then 1 else 2 else 3 else give(id) end', "Yn"),
-    ('if y then id = type(id) == "table" and id or {} n = if z then 1 else if w then 2 else 3 else give(id) end', "Yn"),
-    ('id = type(id) == "table" and id or id\ngive(id)', "Ynn"),
-    ('id = type(id) == "table" and id.kind or {}\ngive(id)', "Yn"),
-    ('id = if type(id) == "table" then (id).kind else {}\ngive(id)', "Yn"),
-    ('id = if type(id) == "table" then ((id :: any))[1] else {}\ngive(id)', "Yn"),
-    ('id = type(id) == "string" and id:lower() or ""\ngive(id)', "YY"),
-    ('id = type(id) == "table" and id or {}\nid = raw\ngive(id)', "Yn"),
-    ('defer(function()\nid = raw end)\nid = type(id) == "table" and id or {}\nwait()\ngive(id)', "Yn"),
-    ('pcall(function()\nid = type(id) == "table" and id or {}\ngive(id) end)', "YY"),
-    ('if y then id = type(id) == "table" and id or {} end\ngive(id)', "Yn"),
-    ('give(id)\nid = type(id) == "table" and id or {}', "nY"),
-    ('player.id = type(id) == "table" and id or {}\ngive(id)', "Yn"),
-    ('player.\nid = type(id) == "table" and id or {}\ngive(id)', "Yn"),
+    # the code after the expression is on its own, also when the result is stored in `id` again
+    ('id = type(id) == "table" and id or {}\ngive(id)', "Yn"),
+    ('id = type(id) == "table" and first(id) or {}\ngive(id)', "Yn"),
+    ('id = if type(id) ~= "string" then nil else id\ngive(id)', "Yn"),
 ])
 def test_which_reads_a_check_covers(source, covered):
     assert _covered(source) == covered
@@ -164,7 +146,7 @@ def test_a_covered_read_is_never_reached_with_the_wrong_type():
 @pytest.mark.parametrize("body, lines", [
     ('local n = if type(id) == "number" then id else 0\nBank.give(player, n)', []),
     ('local n = if type(id) == "number" then id else 0\nBank.give(player, id)', [5]),
-    ('id = type(id) == "table" and id or {}\nBank.give(player, id.item)', []),
+    ('id = type(id) == "table" and id or {}\nBank.give(player, id.item)', [5]),
 ])
 def test_rg001_uses_the_check(body, lines, tmp_path):
     target = tmp_path / "Shop.server.luau"

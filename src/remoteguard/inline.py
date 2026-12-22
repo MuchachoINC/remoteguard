@@ -2,17 +2,16 @@
 
 `a and b`, `a or b` and `if a then b else c` skip the part they don't need, so in
 `if typeof(x) == "number" then x else 0` or `type(x) == "table" and x or {}` the check covers
-the other part. It says nothing about the code after the expression, unless its value replaces
-the one it checked: `x = type(x) == "table" and x or {}`.
+the other part. It says nothing about the code after the expression.
 """
 from __future__ import annotations
 
 from bisect import bisect_right
 
-from remoteguard.guards import _cover_limit, _table, _typeof_calls
+from remoteguard.guards import _table, _typeof_calls
 from remoteguard.handlers import _closes_generic, spend
 from remoteguard.tokenizer import Token
-from remoteguard.tokutil import at, is_op, stmt_if, stmt_start
+from remoteguard.tokutil import at, is_op, stmt_if
 
 _ASSIGN = ("=", "+=", "-=", "*=", "/=", "//=", "%=", "^=", "..=")
 # What can stand right before a whole expression.
@@ -23,44 +22,14 @@ _VALUE_ENDS = (")", "]", "}", "...", "?", "nil", "true", "false", "end")
 
 
 def inline_checked(nc: list[Token], p: str, u: int) -> bool:
-    """The expression that reads p at nc[u] only gets there after checking typeof(p) itself, or
-    p was replaced by the result of such an expression earlier in the block."""
+    """The expression that reads p at nc[u] only gets there after checking typeof(p) itself."""
     table = _table(nc)
     key = ("inline", p)
     if key not in table:
-        spans = _merged(_spans(nc, p)) if p != "..." else ([], [])
-        table[key] = spans, _replaced(nc, p, spans) if spans[0] else (0, 0)
-    spans, (start, end) = table[key]
-    return _inside(spans, u) or start <= u < end
-
-
-def _inside(spans: tuple[list[int], list[int]], u: int) -> bool:
-    starts, ends = spans
+        table[key] = _merged(_spans(nc, p)) if p != "..." else ([], [])
+    starts, ends = table[key]
     k = bisect_right(starts, u) - 1
     return k >= 0 and u < ends[k]
-
-
-def _replaced(nc: list[Token], p: str, spans: tuple[list[int], list[int]]) -> tuple[int, int]:
-    """Where p holds the result of its last assignment, if that one reads p only where it has
-    checked it: from there to the end of the block."""
-    spend(len(nc))
-    assigned = [k for k, tok in enumerate(nc) if tok.value == p and tok.kind == "name" and is_op(at(nc, k + 1), "=")
-                and stmt_start(nc, k) and not is_op(at(nc, k - 1), ".", ":")]
-    if not assigned:
-        return 0, 0
-    callback = next((j for j, tok in enumerate(nc) if is_op(tok, "function")), len(nc))
-    if any(k > callback for k in assigned[:-1]):
-        return 0, 0  # an earlier callback assigns it too, and that can run later
-    k = assigned[-1]
-    end, whole = _right(nc, k + 2)
-    typed = {x + 2 for x in _typeof_calls(nc, p)}
-    reads = [u for u in range(k + 2, end)
-             if nc[u].value == p and nc[u].kind == "name" and not is_op(nc[u - 1], ".", ":") and u not in typed]
-    if not whole or not reads or not all(_inside(spans, u) for u in reads):
-        return 0, 0
-    if any(is_op(nc[j], ".", "[") and (nc[j - 1].value == p or is_op(nc[j - 1], ")", "]", "}")) for j in range(k + 2, end)):
-        return 0, 0  # a field of a checked table, `p.x` or `(p :: any).x`, can still be anything
-    return end, _cover_limit(nc, p, end, end - 1)
 
 
 def _spans(nc: list[Token], p: str) -> list[tuple[int, int]]:
