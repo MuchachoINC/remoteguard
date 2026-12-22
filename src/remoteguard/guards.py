@@ -395,6 +395,7 @@ def _cover_limit(nc: list[Token], p: str, i: int, end: int) -> int:
     if _assigned_after(nc, p, i):
         return -1
     depth = 0
+    values = 0  # `if` expressions still waiting for their `else`, which every one of them has
     for x in range(end + 1, len(nc)):
         tok = nc[x]
         if tok.kind == "keyword":
@@ -404,8 +405,12 @@ def _cover_limit(nc: list[Token], p: str, i: int, end: int) -> int:
                 depth -= 1
                 if depth < 0:
                     return x
+            elif depth == 0 and tok.value == "if":
+                values += 1
             elif depth == 0 and tok.value in ("else", "elseif"):
-                return x
+                if not values:
+                    return x
+                values -= tok.value == "else"
     return len(nc)
 
 

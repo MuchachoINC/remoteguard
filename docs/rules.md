@@ -17,6 +17,13 @@ end
 local item = catalog[itemId]
 ```
 
+A check inside the expression that uses the value counts too, for the part of the expression that needs it:
+
+```luau
+local count = if typeof(amount) == "number" then math.floor(amount) else 1
+payload = type(payload) == "table" and payload or {}
+```
+
 ## RG002
 
 **Client number reaches a sensitive operation without a bound check · High**

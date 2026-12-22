@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from remoteguard.guards import check, fixed_tables_for_file, inline_bound, lookup_guarded
 from remoteguard.handlers import Handler, _parse_function, match_block_end, spend
+from remoteguard.inline import inline_checked
 from remoteguard.tokenizer import Token, tokenize
 from remoteguard.tokutil import at, callee, enclosing_parens, is_op, last_segment, strip, uses
 
@@ -353,7 +354,8 @@ def _arg_index_in(nc: list[Token], k: int, u: int) -> int:
 
 
 def _unguarded(nc: list[Token], p: str) -> list[int]:
-    return [u for u in uses(nc, p) if not _benign(nc, u) and not check(nc, p, u, "type")]
+    return [u for u in uses(nc, p)
+            if not _benign(nc, u) and not check(nc, p, u, "type") and not inline_checked(nc, p, u)]
 
 
 def _helper_validates(ctx: _Ctx, u: int) -> bool:
