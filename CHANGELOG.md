@@ -2,8 +2,11 @@
 
 ## Unreleased
 
+Upgrading: handlers connected with lowercase `:connect` are checked for the first time, so older games can get new findings.
+
 ### Findings that were missed
 
+- Handlers connected with the old lowercase spelling, `remote.OnServerEvent:connect(...)`, are checked like `:Connect`. Roblox still runs them.
 - An `if` expression directly inside another, such as `local n = if a then 1 else if b then 2 else 3`, is read as part of the value. Before, the inner `if` was taken for a statement, so the handler seemed to end too late and a check could seem to cover code it doesn't.
 
 ### False alarms removed

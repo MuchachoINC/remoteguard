@@ -65,6 +65,13 @@ def test_an_if_inside_an_if_expression_does_not_move_the_handler_end(value):
     assert body_text(h).split() == [t.value for t in tokenize(f"if a then local x = {value} end")]
 
 
+def test_old_lowercase_connect_is_read():
+    hs = find("r.OnServerEvent:connect(function(p, a) end)\nr.OnServerEvent:connect(buy)")
+    assert [(h.remote, h.kind, h.params) for h in hs] == [("r", "event", ["p", "a"])]
+    assert find("r.OnServerEvent:once(function(p) end)") == []  # never existed, so it never runs
+    assert len(_handlers("local S = Knit.CreateService {}\nS.Client.OnServerEvent:connect(function(p, a) end)\n")) == 1
+
+
 def test_bracket_access_and_service_chain():
     hs = find('Remotes["Buy"].OnServerEvent:Connect(function(p) end)')
     assert hs[0].remote == 'Remotes["Buy"]'
