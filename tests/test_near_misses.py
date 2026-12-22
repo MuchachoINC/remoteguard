@@ -251,4 +251,4 @@ def test_a_bound_on_the_parameters_own_field_of_the_same_name_counts(tmp_path):
         "R.OnServerEvent:Connect(function(player, amount)\n"
         '  if typeof(amount.amount) ~= "number" or amount.amount < 1 or amount.amount > 5 then return end\n'
         "  stats.Coins.Value += amount.amount\nend)\n", encoding="utf-8")
-    assert "RG002" not in {f.rule for f in scan_path(path, Config()).findings}
+    assert "RG002" not in {f.rule for f in scan_path(path, load_config(tmp_path)).findings}
