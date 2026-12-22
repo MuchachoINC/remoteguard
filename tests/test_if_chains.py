@@ -1,4 +1,4 @@
-"""Exact if-chain shapes where the guard answer changed in 0.2.1.
+"""Exact if-chain shapes where the guard answer changed in 0.3.0.
 
 Only chains made of single plain checks (`typeof(v) == "T"`, `typeof(v) ~= "T"`, `not v`,
 `v == nil`) are affected; every other shape keeps the earlier answer.

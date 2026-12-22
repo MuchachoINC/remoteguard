@@ -1,25 +1,38 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-22)
+
+Upgrading: this version finds problems 0.2.0 missed, so a clean project can get new findings. A baseline written by 0.3.0 cannot be read by 0.2.0; upgrade every pinned action, pre-commit hook and local install before committing a rewritten one. Baselines from 0.2.0 still load.
+
+### New
+
+- The GitHub Action takes a `baseline` input, so a game with existing findings can fail CI only on findings not recorded in it. The file must be inside the checkout.
+- Knit client functions written inside the `Client = { Buy = function(self, player, ...) ... end }` table of a `CreateService` call, or assigned as `Service.Client["Buy"] = function(self, player, ...)`, are now checked like `function Service.Client.Buy`. A `Client` table outside the `CreateService` call, nested tables inside `Client`, and keys such as `[K]` or `["Buy Item"]` are left alone.
+- Knit signals named `OnServerInvoke` are checked, and one named `OnServerEvent` is reported under its full name.
+- RG003 covers `CollectionService:HasTag(obj, ...)` and `CollectionService:GetTags(obj)` on a client-chosen object, including through a local assigned from `game:GetService("CollectionService")` or `game.CollectionService`, and with either written inline, the same medium finding as `obj:HasTag(...)`. A class and ownership check before the read keeps it quiet.
+
+### Findings that were missed
 
 - Findings below an `if` statement that follows a generic type or `...` are no longer lost. An `if` right after `local function helper(): Array<number>`, `local list: Array<number>` or `local a, b = ...` was read as an `if` expression, so the handler seemed to end early and nothing after that point was checked.
 - Three checks no longer count as guards when they check something else: a logger call such as `Log.error("bad")` does not stop the handler, `item.price > 5` does not bound a parameter named `price`, and `table.find(LIST, item.id)` does not check a parameter named `id`.
-- Handlers are read correctly when a parameter type is `typeof(function(e) return e > 1 end)`; the `>` used to end the parameter list early. A file that stops before a handler's closing `end` keeps its last token.
-- Knit signals named `OnServerInvoke` are checked, and one named `OnServerEvent` is reported under its full name.
-- An annotated local that only stands before a Knit service's assignment, such as `local cached: (Cache?)` above `Registry.Shop = Knit.CreateService {}`, is no longer taken for the service.
-- Knit client functions written inside the `Client = { Buy = function(self, player, ...) ... end }` table of a `CreateService` call, or assigned as `Service.Client["Buy"] = function(self, player, ...)`, are now checked like `function Service.Client.Buy`. A `Client` table outside the `CreateService` call, nested tables inside `Client`, and keys that are not plain names are left alone.
-- A `tostring`, `tonumber`, `math.clamp`, `math.min` or `math.max` counts as converting or bounding a reassigned value only inside that assignment. Before, one later on the same line, as in `amount = amount + 1; wallet.balance = amount; local cap = math.clamp(0, 0, 10)`, hid RG001 or RG002.
-- Handlers that read the same value hundreds of times are now checked in full instead of being skipped with the analysis budget warning. The guard checks work out each handler's checks once rather than rereading the handler for every use, so 1,000 reads of a value take about as long as 20 did before. A handler with thousands of separate `if` checks of one value can still reach the budget.
 - RG003 reports a client-chosen parent with a fallback, `Instance.new("Part", parent or workspace)`, including with casts or parentheses around it. The fallback only applies when the client sends nothing, so the client still chooses the parent. `workspace or parent` stays quiet, since that parent is never used.
-- RG001 trusts a lookup in a fixed table: `local item = ITEMS[id]` followed directly by `if not item then return end` (or `item == nil`) covers later uses of `id` in the same block, when `ITEMS` is a local built with only string keys and is only ever read by key. Writing to the table, passing it on, a metatable, a positional or computed key, or any statement between the lookup and the check keeps the finding.
-- Late-bound handlers (`remote.OnServerInvoke = M.buy` with `function M.buy` further down) are found when the file also builds a table with a key named like the module, such as `{ M = M }`. A later `M["buy"] = other` now counts as replacing the field, so the old body is no longer checked as the handler.
-- RG003 covers `CollectionService:HasTag(obj, ...)` and `CollectionService:GetTags(obj)` on a client-chosen object, including through a local assigned from the service and the inline `game.CollectionService` and `game:GetService("CollectionService")` forms, the same medium finding as `obj:HasTag(...)`. A class and ownership check before the read keeps it quiet.
 - RG003 reports a client-chosen `Instance.new` parent written with extra parentheses or casts, such as `Instance.new("Attachment", (parent :: Part))`. Before, the parentheses hid it after a `typeof` check.
+- A `tostring`, `tonumber`, `math.clamp`, `math.min` or `math.max` counts as converting or bounding a reassigned value only inside that assignment. Before, one later on the same line, as in `amount = amount + 1; wallet.balance = amount; local cap = math.clamp(0, 0, 10)`, hid RG001 or RG002.
+- Late-bound handlers (`remote.OnServerInvoke = M.buy` with `function M.buy` further down) are found when the file also builds a table with a key named like the module, such as `{ M = M }`. A later `M["buy"] = other` now counts as replacing the field, so the old body is no longer checked as the handler.
+- Handlers are read correctly when a parameter type is `typeof(function(e) return e > 1 end)`; the `>` used to end the parameter list early. A file that stops before a handler's closing `end` keeps its last token.
+- Handlers that read the same value hundreds of times are now checked in full instead of being skipped with the analysis budget warning. The guard checks work out each handler's checks once rather than rereading the handler for every use, so 1,000 reads of a value take less time than 200 did before. A handler with tens of thousands of lines can still reach the budget.
+- RG001 checks a few exact if-chain shapes more closely. Every other shape keeps the earlier answer. A use in the `else` of a plain `if typeof(x) == "T"` is reported, and so is a use in an `elseif` whose conditions don't mention `x`. A chain of plain checks such as `if not x then return elseif typeof(x) ~= "number" then return end`, and `if typeof(x) == "number" then ... else return end`, now covers the code after it, in the same block, until the value is assigned again. A part counts as exiting only when its last statement is `return` or `error(...)`. A use inside `print`, `warn` or `error`, or one where the type is also read elsewhere, keeps the earlier answer.
+
+### False alarms removed
+
+- RG001 trusts a lookup in a fixed table: `local item = ITEMS[id]` followed directly by `if not item then return end` (or `item == nil`) covers later uses of `id` in the same block, when `ITEMS` is a local built with only string keys and is only ever read by key. Writing to the table, passing it on, a metatable, a positional or computed key, or any statement between the lookup and the check keeps the finding.
 - RG001 no longer reports the last operand of an `if` or `elseif` condition joined with `and` or `or`, such as `enabled` in `if ready and enabled then`, because the value is only tested there. A later real use is still reported.
+- An annotated local that only stands before a Knit service's assignment, such as `local cached: (Cache?)` above `Registry.Shop = Knit.CreateService {}`, is no longer taken for the service.
+
+### Baselines
+
 - Baselines record how many times each finding occurred (baseline version 2), so a pasted copy of a recorded finding is reported instead of hidden. Version 1 baselines still load and keep covering every copy until they are written again. RemoteGuard 0.2.0 and older cannot read version 2, so upgrade a pinned action or pre-commit version before committing a rewritten baseline.
 - Baseline fingerprints keep a backslash in a file name as part of the name, so `net\handlers.luau` and `net/handlers.luau` on Linux or macOS no longer share a fingerprint. Paths were already slash-separated on Windows. Version 1 baselines still match such files the old way.
-- The GitHub Action takes a `baseline` input, so a game with existing findings can fail CI only on findings not recorded in it. The file must be inside the checkout.
-- RG001 checks a few exact if-chain shapes more closely. Every other shape keeps the earlier answer. A use in the `else` of a plain `if typeof(x) == "T"` is reported, and so is a use in an `elseif` whose conditions don't mention `x`. A chain of plain checks such as `if not x then return elseif typeof(x) ~= "number" then return end`, and `if typeof(x) == "number" then ... else return end`, now covers the code after it, in the same block, until the value is assigned again. A part counts as exiting only when its last statement is `return` or `error(...)`. A use inside `print`, `warn` or `error`, or one where the type is also read elsewhere, keeps the earlier answer.
 
 ## 0.2.0 (2026-12-14)
 

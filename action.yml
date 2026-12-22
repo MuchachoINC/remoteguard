@@ -36,7 +36,7 @@ runs:
         REMOTEGUARD_WHEEL_SHA256: ${{ inputs.wheel-sha256 }}
       run: |
         if [[ ! "$REMOTEGUARD_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+)?$ ]]; then
-          echo "::error::Supply an exact RemoteGuard version, such as 0.2.0."
+          echo "::error::Supply an exact RemoteGuard version, such as 0.3.0."
           exit 2
         fi
         if [[ ! "$REMOTEGUARD_WHEEL_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
