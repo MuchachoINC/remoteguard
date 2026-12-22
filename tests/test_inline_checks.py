@@ -74,6 +74,11 @@ def _covered(source: str) -> str:
     # a function can run later, after the value changed
     ('x = typeof(id) == "number" and function() give(id) end', "n"),
     ('x = typeof(id) == "number" and f(function() give(id) end)', "n"),
+    ('local function reset() id = nil return true end\nx = typeof(id) == "number" and reset() and id', "nn"),
+    ('local function reset() id, a = nil, 1 return true end\nx = if typeof(id) == "number" and reset() then id else 0', "nn"),
+    ('x = typeof(id) == "number" and id\ndefer(function() a, id = 1, raw end)', "n"),
+    ('local function f(id, a) return f(id, a) end\nx = typeof(id) == "number" and id', "nnY"),
+    ('local function f() a.id = 1 return { b, a = 1 } end\nx = typeof(id) == "number" and id', "Y"),
     # the code after the expression is on its own, also when the result is stored in `id` again
     ('id = type(id) == "table" and id or {}\ngive(id)', "Yn"),
     ('id = type(id) == "table" and first(id) or {}\ngive(id)', "Yn"),
@@ -105,7 +110,8 @@ def _expression(rng: random.Random, depth: int):
 
 def _run(tree, values, truthy: bool, counter, reached: set[int], live: bool = True) -> bool:
     """Evaluate the tree as Luau would when typeof(id) is a type no check asks for. Every read of
-    id gets a number in source order; `reached` collects the ones that really happen."""
+    id gets a number in source order; `reached` collects the ones that really happen. The last of
+    `values` is what a call returns."""
     if tree is None:
         n = next(counter)
         if live:
@@ -125,7 +131,7 @@ def _run(tree, values, truthy: bool, counter, reached: set[int], live: bool = Tr
         return b if a else c
     goes_on = kind == "call" or a == (kind == "and")
     b = _run(rest[0], values, truthy, counter, reached, live and goes_on)
-    return True if kind == "call" else b if goes_on else a
+    return values[-1] if kind == "call" else b if goes_on else a
 
 
 def test_a_covered_read_is_never_reached_with_the_wrong_type():
@@ -135,7 +141,7 @@ def test_a_covered_read_is_never_reached_with_the_wrong_type():
         _, source, tree = _expression(rng, 4)
         covered = _covered(f"x = {source}")
         reached: set[int] = set()
-        for *values, truthy in itertools.product([False, True], repeat=4):
+        for truthy, *values in itertools.product([False, True], repeat=5):
             _run(tree, values, truthy, itertools.count(), reached)
         wrong = [n for n, c in enumerate(covered) if c == "Y" and n in reached]
         assert not wrong, f"read {wrong} of id is reached with the wrong type in: {source}"

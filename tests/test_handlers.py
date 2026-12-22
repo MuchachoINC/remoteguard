@@ -62,7 +62,7 @@ def test_once_and_connect_parallel():
 ])
 def test_an_if_inside_an_if_expression_does_not_move_the_handler_end(value):
     (h,) = find(f"r.OnServerEvent:Connect(function(p, a)\nif a then\nlocal x = {value}\nend\nend)\nafter()\nif q then\nend")
-    assert body_text(h).endswith("end") and "after" not in body_text(h)
+    assert body_text(h).split() == [t.value for t in tokenize(f"if a then local x = {value} end")]
 
 
 def test_bracket_access_and_service_chain():

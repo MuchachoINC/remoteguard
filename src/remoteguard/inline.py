@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 
-from remoteguard.guards import _table, _typeof_calls
+from remoteguard.guards import _in_target_list, _table, _typeof_calls
 from remoteguard.handlers import _closes_generic, spend
 from remoteguard.tokenizer import Token
 from remoteguard.tokutil import at, is_op, stmt_if
@@ -26,10 +26,20 @@ def inline_checked(nc: list[Token], p: str, u: int) -> bool:
     table = _table(nc)
     key = ("inline", p)
     if key not in table:
-        table[key] = _merged(_spans(nc, p)) if p != "..." else ([], [])
+        skip = p == "..." or _set_in_a_function(nc, p)
+        table[key] = ([], []) if skip else _merged(_spans(nc, p))
     starts, ends = table[key]
     k = bisect_right(starts, u) - 1
     return k >= 0 and u < ends[k]
+
+
+def _set_in_a_function(nc: list[Token], p: str) -> bool:
+    """A function in the handler gives p another value. A call right after the check could run it."""
+    spend(len(nc))
+    first = next((k for k, tok in enumerate(nc) if is_op(tok, "function")), len(nc))
+    return any(nc[k].value == p and nc[k].kind == "name" and not is_op(nc[k - 1], ".", ":")
+               and (is_op(at(nc, k + 1), *_ASSIGN) or _in_target_list(nc, k + 1))
+               for k in range(first + 1, len(nc)))
 
 
 def _spans(nc: list[Token], p: str) -> list[tuple[int, int]]:
