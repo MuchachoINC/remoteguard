@@ -177,16 +177,30 @@ def match_block_end(
 def _skip_group(nc: list[Token], p: int, open_: str, close: str) -> int:
     """p points at open_; return the index of its matching close (or last index)."""
     depth = 0
+    parens = 0  # inside a generic list: `Service<typeof(2 > 1)>` compares between its parentheses
     for i in range(p, len(nc)):
         spend()
         if nc[i].kind == "op":
-            if nc[i].value == open_:
+            if open_ == "<" and nc[i].value in ("(", ")"):
+                parens = max(0, parens + (1 if nc[i].value == "(" else -1))
+            elif parens:
+                continue
+            elif nc[i].value == open_:
                 depth += 1
             elif nc[i].value == close:
                 depth -= 1
                 if depth == 0:
                     return i
     return len(nc) - 1
+
+
+def _typeof_end(nc: list[Token], i: int) -> int:
+    """The closing `)` when nc[i] starts `typeof(...)` in a type, else -1. What it holds is an
+    expression, where `<` and `>` compare."""
+    if nc[i].kind == "name" and nc[i].value == "typeof" and i + 1 < len(nc) and _is(nc[i + 1], "("):
+        end = _skip_group(nc, i + 1, "(", ")")
+        return end if _is(nc[end], ")") else -1
+    return -1
 
 
 def _match_back(nc: list[Token], p: int) -> int:
@@ -313,10 +327,14 @@ def _annotated_types(nc: list[Token], f: int, shadowed: frozenset[str]) -> dict[
         p = _skip_group(nc, p, "<", ">") + 1
     types: dict[str, str] = {}
     depth = 0
+    typeof_end = -1
     for i in range(p, len(nc)):
         spend()
         tok = nc[i]
-        if tok.kind == "op" and tok.value in ("(", "[", "{", "<"):
+        if i <= typeof_end:
+            continue
+        typeof_end = _typeof_end(nc, i)
+        if typeof_end < 0 and tok.kind == "op" and tok.value in ("(", "[", "{", "<"):
             depth += 1
         elif tok.kind == "op" and tok.value in (")", "]", "}", ">"):
             depth -= 1
@@ -350,10 +368,14 @@ def _parse_function(nc: list[Token], f: int) -> tuple[list[str], int] | None:
     depth = 0
     expect_param = True
     end = p
+    typeof_end = -1
     for i in range(p, len(nc)):
         spend()
         tok = nc[i]
-        if tok.kind == "op" and tok.value in ("(", "[", "{", "<"):
+        if i <= typeof_end:
+            continue
+        typeof_end = _typeof_end(nc, i)
+        if typeof_end < 0 and tok.kind == "op" and tok.value in ("(", "[", "{", "<"):
             depth += 1
         elif tok.kind == "op" and tok.value in (")", "]", "}", ">"):
             depth -= 1
@@ -596,7 +618,8 @@ def _service_name_at(nc: list[Token], i: int) -> str | None:
         name = None
         for j in range(s - 3, max(-1, s - 2 - _MAX_SERVICE_LOOKBACK), -1):
             if _is(nc[j], "local"):
-                if _is(nc[j + 2], ":"):
+                # The annotation must run right up to the `=`; otherwise it ends an earlier statement.
+                if _is(nc[j + 2], ":") and _skip_type(nc, j + 3) == s - 1:
                     name = nc[j + 1]
                 break
             if nc[j].kind == "keyword" or (nc[j].kind == "op" and nc[j].value in ("=", ";")):
@@ -715,6 +738,7 @@ def find_handlers(
     shadowed: frozenset[str] | None = None
     field_functions: dict[str, int] | None = None
     client_entries: dict[int, str] | None = None
+    knit_signal = -1
     services = knit_services(nc)
     knit = bool(services)
     for i, tok in enumerate(nc):
@@ -740,12 +764,12 @@ def find_handlers(
             knit and tok.kind == "name" and tok.value == "Client"
             and _knit_owner(nc, i, services)
             and i + 5 < len(nc) and _is(nc[i + 1], ".") and nc[i + 2].kind == "name"
-            and nc[i + 2].value not in ("OnServerEvent", "OnServerInvoke")
             and _is(nc[i + 3], ":") and nc[i + 4].value in _CONNECT_METHODS and _is(nc[i + 5], "(")
         ):
             # A Knit client signal: `self.Client.Signal:Connect(function(player, ...)`.
             remote = "".join(t.value for t in nc[_expr_start(nc, i + 2):i + 3])
             kind, arg = "event", i + 6
+            knit_signal = i + 2
         elif (
             knit and tok.kind == "name" and tok.value == "Client"
             and _knit_owner(nc, i, services, allow_self=False)
@@ -773,6 +797,8 @@ def find_handlers(
             if not (i + 3 < len(nc) and _is(nc[i + 1], ":") and nc[i + 2].value in _CONNECT_METHODS
                     and _is(nc[i + 3], "(")):
                 continue
+            if i == knit_signal:
+                continue  # a Knit signal with this name, already found at `Client`
             kind, arg = "event", i + 4
         else:
             if not (i + 2 < len(nc) and _is(nc[i + 1], "=")):
@@ -811,6 +837,8 @@ def find_handlers(
                     f"exceeds {_MAX_HANDLER_NESTING}"
                 )
             continue
+        if end_idx == len(tokens) - 1 and not (_is(tokens[end_idx], "end") or _is(tokens[end_idx], "until")):
+            end_idx += 1  # the file stops before the closing `end`: keep its last token
         body = tokens[orig[header_end] + 1:end_idx]
         if remote is None:
             remote = "".join(t.value for t in nc[_expr_start(nc, i - 2):i - 1])

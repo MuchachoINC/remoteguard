@@ -552,3 +552,57 @@ def test_a_client_table_built_inside_a_service_function_is_not_the_services(assi
         "  Client = { Buy = function(self, player, amount) store.Value = amount end },\n}\n"
     )
     assert [h.remote for h in _handlers(src)] == ["S.Client.Buy"]
+
+
+_BUY = "function S.Client:Buy(player, amount)\n  store.Value = amount\nend\n"
+_SIGNAL = "  self.Client.{}:Connect(function(player, value)\n    store.Value = value\n  end)\n"
+
+
+@pytest.mark.parametrize("header", [
+    "local S = Knit.CreateService {}\nfunction S.Client:Buy(",
+    "R.OnServerInvoke = function(",
+])
+def test_comparison_inside_a_typeof_type_does_not_end_the_header(header):
+    src = header + "player, check: typeof(function(e) return e > 1 end), n: number)\n  store.Value = n\nend\n"
+    (handler,) = _handlers(src)
+    assert handler.params == ["player", "check", "n"] and handler.types == {"n": "number"}
+    assert handler.body[0].value == "store"
+
+
+@pytest.mark.parametrize("name", ["OnServerEvent", "OnServerInvoke"])
+def test_knit_signals_named_like_remotes_keep_their_full_name(name):
+    src = "local S = Knit.CreateService {}\nfunction S:KnitStart()\n" + _SIGNAL.format(name) + "end\n"
+    assert [h.remote for h in _handlers(src)] == [f"self.Client.{name}"]
+
+
+def test_a_file_cut_off_before_the_final_end_keeps_its_last_token():
+    (handler,) = _handlers("R.OnServerEvent:Connect(function(player, amount)\n  store.Value = amount")
+    assert handler.body[-1].value == "amount"
+
+
+def test_an_annotated_local_before_a_field_assignment_is_not_the_service():
+    src = "local cached: (Cache?)\nRegistry.Shop = Knit.CreateService {}\n"
+    assert _handlers(src + _BUY.replace("S.Client", "cached.Client")) == []
+    for annotation in ("Result<K, V>", "Result<K, Map<string, number>>", "typeof(Base)", "{ [string]: any }", "Result<typeof(2 > 1)>", "Result<K, typeof(f(a > b))>?"):
+        assert len(_handlers(f"local S: {annotation} = Knit.CreateService {{}}\n" + _BUY)) == 1, annotation
+
+
+_GO = "() self.Client.Buy:Connect(function(player, n) store.Value = n end) end\n"
+
+
+@pytest.mark.parametrize("src", [
+    'local def = { Name = "S", Client = {} }\nfunction def:KnitStart' + _GO + "local S = Knit.CreateService(def)\n",
+    "local S = Knit.CreateService {}\nlocal W = {}\nfunction W:Bind" + _GO + "function S:KnitStart() W.Bind(S) end\n",
+    "local S = Knit.CreateService {}\nlocal W = {}\nfunction W:Bind() self = S; local go = function" + _GO + "end\n",
+    "local S = Knit.CreateService {}\nlocal W = {}\nfunction W:Bind() bind(nil, S, function(_, self) "
+    "self.Client.Buy:Connect(function(player, n) store.Value = n end) end) end\n",
+    "local build = require(script.Factory)\nlocal function CreateService(t) return build(t) end\n"
+    "local S = CreateService {}\nfunction S:KnitStart" + _GO,
+])
+def test_self_client_is_checked_wherever_self_may_be_the_service(src):
+    assert [h.remote for h in _handlers(src)] == ["self.Client.Buy"]
+
+
+def test_an_unclosed_typeof_in_a_header_does_not_lose_the_handler():
+    src = "R.OnServerEvent:Connect(function(player, a: typeof(b, n)\n  store.Value = n\nend)\n"
+    assert len(_handlers(src)) == 1
