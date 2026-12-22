@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 
@@ -407,3 +409,146 @@ def test_create_service_on_another_call_result_is_not_knit():
         "function S.Client:Buy(player, amount)\n  store.Value = amount\nend\n"
     )
     assert _handlers(src) == []
+
+
+def test_knit_client_functions_inside_the_service_table_are_handlers():
+    src = (
+        "local S = Knit.CreateService {\n"
+        '  Name = "S",\n'
+        "  Client = {\n"
+        "    Changed = Knit.CreateSignal(),\n"
+        "    Buy = function(self, player, amount)\n      store.Value = amount\n    end,\n"
+        '    ["Sell"] = function(self, player, n) store.Value = n end;\n'
+        "    Nested = { Deep = function(self, player, x) end },\n"
+        "  },\n"
+        "  Helpers = { Run = function(self, player, x) end },\n"
+        "}\n"
+        'local T = Knit.CreateService({ Name = "T", Client = { Ping = function(self, player) end } })\n'
+    )
+    found = {h.remote: h.params for h in _handlers(src)}
+    assert found == {"S.Client.Buy": ["player", "amount"], "S.Client.Sell": ["player", "n"], "T.Client.Ping": ["player"]}
+
+
+def test_knit_client_bracket_assignment_is_a_handler():
+    src = (
+        "local S = Knit.CreateService {}\n"
+        'S.Client["Buy"] = function(self, player, amount)\n  store.Value = amount\nend\n'
+        'S.Client["not a name"] = function(self, player) end\n'
+        'S.Client["\'Buy\'"] = function(self, player) end\n'
+        'Other.Client["Buy"] = function(self, player) end\n'
+    )
+    (handler,) = _handlers(src)
+    assert (handler.remote, handler.params) == ("S.Client.Buy", ["player", "amount"])
+
+
+def test_client_tables_outside_create_service_are_not_handlers():
+    for src in (
+        "local S = Other.Make { Client = { Buy = function(self, player, a) end } }\nlocal K = Knit.CreateService {}\n",
+        "local K = Knit.CreateService {}\nlocal T = { Client = { Buy = function(self, player, a) end } }\n",
+        "local S = Knit.CreateService { Settings = { Client = { Buy = function(self, player, a) end } } }\n",
+    ):
+        assert _handlers(src) == [], src
+
+
+def test_many_table_functions_in_a_knit_file_stay_within_the_work_limit():
+    from remoteguard.config import Config
+    from remoteguard.scan import scan_path
+    import tempfile
+
+    entries = ",\n".join(f"  f{i} = function(self, player, x) return x end" for i in range(3_000))
+    src = "local S = Knit.CreateService {}\nlocal M = {\n" + entries + "\n}\n" + \
+        "local T = Knit.CreateService { Client = {\n" + entries + "\n} }\n"
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "M.luau"
+        path.write_text(src, encoding="utf-8")
+        result = scan_path(path, Config())
+    assert not result.warnings
+    assert result.handlers == 3_000
+
+
+@pytest.mark.parametrize("returns", ["", ": Array<number>", ": Map<string, number>", ": (number) -> ()"])
+def test_functions_inside_a_client_function_body_are_not_handlers(returns):
+    src = (
+        "local S = Knit.CreateService { Client = {\n"
+        f"  Buy = function(self, player){returns}\n    if player then print(1) end\n"
+        "    local helper; helper = function(self, player, amount)\n"
+        "      store.Value = amount\n    end\n  end,\n"
+        "  [\"'Odd'\"] = function(self, player) end,\n"
+        "  Sell = function(self, player, n) end,\n} }\n"
+    )
+    assert [h.remote for h in _handlers(src)] == ["S.Client.Buy", "S.Client.Sell"]
+
+
+@pytest.mark.parametrize("knit", [False, True])
+@pytest.mark.parametrize("before_if", [
+    "local function helper(): Array<number>\n{IF}\nreturn {} end",
+    "local function helper(): Map<string, Array<number>>\n{IF}\nreturn {} end",
+    "local function helper(): Types.List<{ [string]: number? }> --[[ note ]]\n{IF}\nreturn {} end",
+    "local function helper(): Array<(number, string) -> typeof(1 + 2)>\n{IF}\nreturn {} end",
+    "local function helper<T...>(...: T...): T...\n{IF}\nreturn ... end",
+    "local list: Array<number>\n{IF}",
+    "local list = {} :: Array<number>\n{IF}",
+    "local list: Array<number>?\n{IF}",
+    "type List = Array<number>\n{IF}",
+    "export type List<K, V...> = Types.Map<K, V...>\n{IF}",
+    "local list: nil | Types.Array<number>\n{IF}",
+    "local a, b = ...\n{IF}",
+    "local n = 1 > if vip then 1 else 2",
+    "local n = 1 > (if vip then 1 else 2)",
+    "local n = a < b and b > if vip then 1 else 2",
+    "print(a < b, c > if vip then 1 else 2)",
+    "local n = a < b > if vip then 1 else 2",
+    "local n = a.b < c.d > if vip then 1 else 2",
+    "local t = { a < b, c > if vip then 1 else 2 }",
+    "n = a < b, c > if vip then 1 else 2",
+])
+def test_an_if_after_a_type_does_not_end_the_handler_early(before_if, knit, tmp_path):
+    from remoteguard.config import Config
+    from remoteguard.scan import scan_path
+
+    body = before_if.replace("{IF}", "if vip then print(1) end") + \
+        "\nlocal inner; inner = function(self, player, n) store.Value = n end\nstore.Value = amount\nend"
+    src = (f"local S = Knit.CreateService {{ Client = {{\nBuy = function(self, player, amount, ...)\n{body},\n}} }}\n" if knit
+           else f"Buy.OnServerEvent:Connect(function(player, amount, ...)\n{body})\n")
+    path = tmp_path / "Shop.luau"
+    path.write_text(src, encoding="utf-8")
+    result = scan_path(path, Config())
+    line = src.split("\n").index("store.Value = amount") + 1
+    assert result.handlers == 1
+    assert {"RG001", "RG002"} <= {f.rule for f in result.findings if f.line == line}
+
+
+def test_generic_types_before_many_ifs_stay_within_the_work_limit():
+    from remoteguard.handlers import analysis_budget
+
+    src = "R.OnServerEvent:Connect(function(player, amount)\n" + \
+        "local x: Map<string, Array<number>>\nif amount then print(1) end\n" * 3_000 + "end)\n"
+    with analysis_budget(4_000_000):
+        (handler,) = _handlers(src)
+    assert handler.body[-1].value == "end"
+
+
+def test_two_comparisons_before_an_if_expression_do_not_run_the_handler_into_the_next_function(tmp_path):
+    from remoteguard.config import Config
+    from remoteguard.scan import scan_path
+
+    path = tmp_path / "Shop.luau"
+    path.write_text(
+        "local lastFired = {}\nA.OnServerEvent:Connect(function(player, amount)\n"
+        "  if lastFired[player] then return end\n  lastFired[player] = os.clock()\n"
+        "  print(x < y, z > if c then 1 else 0)\nend)\n"
+        "local Shop = {}\nfunction Shop.reset()\n  store.Value = amount\nend\n", encoding="utf-8")
+    result = scan_path(path, Config())
+    assert (result.handlers, result.findings) == (1, [])
+
+
+@pytest.mark.parametrize("returns", ["", ": Array<number>"])
+@pytest.mark.parametrize("assign", ["local Client; Client = ", "local Client\n    Client = ", "t = 1; Client = "])
+def test_a_client_table_built_inside_a_service_function_is_not_the_services(assign, returns):
+    src = (
+        "local S = Knit.CreateService {\n"
+        f"  Make = function(){returns}\n    if ready then print(1) end\n    {assign}"
+        "{ Fake = function(self, player, amount) store.Value = amount end }\n    return Client\n  end,\n"
+        "  Client = { Buy = function(self, player, amount) store.Value = amount end },\n}\n"
+    )
+    assert [h.remote for h in _handlers(src)] == ["S.Client.Buy"]

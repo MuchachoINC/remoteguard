@@ -1,11 +1,9 @@
 """Small token helpers shared by the guard and rule modules."""
 from __future__ import annotations
 
-from remoteguard.handlers import spend
+from remoteguard.handlers import is_expr_if, spend
 from remoteguard.tokenizer import Token
 
-_EXPR_PREV_KW = frozenset({"return", "and", "or", "not", "in"})
-_NO_EXPR_OPS = frozenset({")", "]", "}", ";"})
 _ASSIGN = frozenset({"=", "+=", "-=", "*=", "/=", "..="})
 
 
@@ -98,14 +96,7 @@ def last_segment(name: str) -> str:
 
 def stmt_if(nc: list[Token], i: int) -> bool:
     """True when nc[i] is an `if` statement (not an `if` expression)."""
-    if nc[i].value != "if" or nc[i].kind != "keyword":
-        return False
-    prev = at(nc, i - 1)
-    if prev is None:
-        return True
-    if prev.kind == "op":
-        return prev.value in _NO_EXPR_OPS
-    return not (prev.kind == "keyword" and prev.value in _EXPR_PREV_KW)
+    return nc[i].value == "if" and nc[i].kind == "keyword" and not is_expr_if(nc, i)
 
 
 def shadows(nc: list[Token], k: int) -> bool:

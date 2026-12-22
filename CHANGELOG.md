@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Findings below an `if` statement that follows a generic type or `...` are no longer lost. An `if` right after `local function helper(): Array<number>`, `local list: Array<number>` or `local a, b = ...` was read as an `if` expression, so the handler seemed to end early and nothing after that point was checked.
+- Knit client functions written inside the `Client = { Buy = function(self, player, ...) ... end }` table of a `CreateService` call, or assigned as `Service.Client["Buy"] = function(self, player, ...)`, are now checked like `function Service.Client.Buy`. A `Client` table outside the `CreateService` call, nested tables inside `Client`, and keys that are not plain names are left alone.
 - A `tostring`, `tonumber`, `math.clamp`, `math.min` or `math.max` counts as converting or bounding a reassigned value only inside that assignment. Before, one later on the same line, as in `amount = amount + 1; wallet.balance = amount; local cap = math.clamp(0, 0, 10)`, hid RG001 or RG002.
 - Handlers that read the same value hundreds of times are now checked in full instead of being skipped with the analysis budget warning. The guard checks work out each handler's checks once rather than rereading the handler for every use, so 1,000 reads of a value take about as long as 20 did before. A handler with thousands of separate `if` checks of one value can still reach the budget.
 - RG003 reports a client-chosen parent with a fallback, `Instance.new("Part", parent or workspace)`, including with casts or parentheses around it. The fallback only applies when the client sends nothing, so the client still chooses the parent. `workspace or parent` stays quiet, since that parent is never used.
