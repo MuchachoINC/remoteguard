@@ -490,10 +490,17 @@ def test_functions_inside_a_client_function_body_are_not_handlers(returns):
     "local list = {} :: Array<number>\n{IF}",
     "local list: Array<number>?\n{IF}",
     "type List = Array<number>\n{IF}",
+    "export type List<K, V...> = Types.Map<K, V...>\n{IF}",
+    "local list: nil | Types.Array<number>\n{IF}",
     "local a, b = ...\n{IF}",
     "local n = 1 > if vip then 1 else 2",
     "local n = 1 > (if vip then 1 else 2)",
     "local n = a < b and b > if vip then 1 else 2",
+    "print(a < b, c > if vip then 1 else 2)",
+    "local n = a < b > if vip then 1 else 2",
+    "local n = a.b < c.d > if vip then 1 else 2",
+    "local t = { a < b, c > if vip then 1 else 2 }",
+    "n = a < b, c > if vip then 1 else 2",
 ])
 def test_an_if_after_a_type_does_not_end_the_handler_early(before_if, knit, tmp_path):
     from remoteguard.config import Config
@@ -519,3 +526,17 @@ def test_generic_types_before_many_ifs_stay_within_the_work_limit():
     with analysis_budget(4_000_000):
         (handler,) = _handlers(src)
     assert handler.body[-1].value == "end"
+
+
+def test_two_comparisons_before_an_if_expression_do_not_run_the_handler_into_the_next_function(tmp_path):
+    from remoteguard.config import Config
+    from remoteguard.scan import scan_path
+
+    path = tmp_path / "Shop.luau"
+    path.write_text(
+        "local lastFired = {}\nA.OnServerEvent:Connect(function(player, amount)\n"
+        "  if lastFired[player] then return end\n  lastFired[player] = os.clock()\n"
+        "  print(x < y, z > if c then 1 else 0)\nend)\n"
+        "local Shop = {}\nfunction Shop.reset()\n  store.Value = amount\nend\n", encoding="utf-8")
+    result = scan_path(path, Config())
+    assert (result.handlers, result.findings) == (1, [])

@@ -87,10 +87,34 @@ def _closes_generic(tokens: list[Token], i: int) -> bool:
             if stack.pop() != ">":
                 return False
             if not stack:
-                before = _previous(tokens, j)
-                return before >= 0 and tokens[before].kind == "name"
+                return _names_a_type(tokens, j)
         elif not (tok.kind in ("name", "string") or (tok.kind == "op" and tok.value in _TYPE_OPS)
                   or (tok.kind == "keyword" and tok.value in ("nil", "true", "false"))):
+            return False
+    return False
+
+
+def _names_a_type(tokens: list[Token], lt: int) -> bool:
+    """The name in front of the `<` at lt stands where only a type can: `x < y, z >` compares."""
+    p = _previous(tokens, lt)
+    if p < 0 or tokens[p].kind != "name":
+        return False
+    p = _previous(tokens, p)
+    while p > 0 and _is(tokens[p], "."):
+        p = _previous(tokens, _previous(tokens, p))
+    if p < 0 or not _is(tokens[p], "="):
+        return p >= 0 and tokens[p].kind == "op" and tokens[p].value in (":", "::", "->", "|", "&")
+    # `type Name = Array<number>`, or `type Name<T> = Array<T>`
+    after = p
+    for _ in range(_MAX_GENERIC_TOKENS):
+        spend()
+        after, p = p, _previous(tokens, p)
+        if p < 0:
+            return False
+        tok = tokens[p]
+        if tok.kind == "name" and tok.value == "type" and tokens[after].kind == "name":
+            return True
+        if not (tok.kind == "name" or (tok.kind == "op" and tok.value in ("<", ">", ",", "..."))):
             return False
     return False
 
