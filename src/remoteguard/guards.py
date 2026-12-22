@@ -33,7 +33,9 @@ def _has_exit(nc: list[Token], a: int, b: int) -> bool:
         elif depth == 0:
             if tok.kind == "keyword" and tok.value in ("return", "break", "continue"):
                 return True
-            if tok.value == "error" and is_op(at(nc, i + 1), "(") and not is_op(at(nc, i - 1), ".", ":"):
+            if tok.value == "error" and is_op(at(nc, i + 1), "(") and (
+                not is_op(at(nc, i - 1), ".", ":") or (i >= 2 and nc[i - 2].value == "_G")
+            ):
                 return True  # `Log.error("bad")` only logs
             if tok.value == "Kick" and is_op(at(nc, i - 1), ":"):
                 return True
@@ -102,7 +104,8 @@ def _bound_pred(cond: list[Token], p: str) -> bool:
     return any(
         t.value == p
         and t.kind == "name"
-        and not is_op(at(cond, i - 1), ".", ":")
+        # `item.price > 5` bounds another table's field, not p; `price.price` is p's own
+        and (not is_op(at(cond, i - 1), ".", ":") or (i >= 2 and cond[i - 2].value == p))
         and (is_op(at(cond, i - 1), *_COMPARE) or is_op(at(cond, i + 1), *_COMPARE))
         for i, t in enumerate(cond)
     )

@@ -70,7 +70,8 @@ NEAR_RG001 = [
 REAL_RG001 = [
     'if typeof(id) ~= "number" then return end' + GIVE,
     'if typeof(id) ~= "number" then error("bad") end' + GIVE,
-    'if typeof(id) ~= "number" then player:Kick("bad") end' + GIVE,
+    'if typeof(id) ~= "number" then player:Kick("bad") return end' + GIVE,
+    'if typeof(id) ~= "number" then _G.error("bad") end' + GIVE,
     'if typeof(id) ~= "number" then id = 0 end' + GIVE,
     'if other then if typeof(id) ~= "number" then return end' + GIVE + ' end',
     'local item = ITEMS[id]\nif not item then return end' + GIVE,
@@ -242,3 +243,12 @@ def test_a_folder_pattern_excludes_the_folder_and_a_file_pattern_the_file(tmp_pa
     result = scan_path(tmp_path, load_config(tmp_path))
     assert result.files_scanned == 1
     assert {f.path for f in result.findings} == {"src/Shop.lua"}
+
+
+def test_a_bound_on_the_parameters_own_field_of_the_same_name_counts(tmp_path):
+    path = tmp_path / "field.luau"
+    path.write_text(
+        "R.OnServerEvent:Connect(function(player, amount)\n"
+        '  if typeof(amount.amount) ~= "number" or amount.amount < 1 or amount.amount > 5 then return end\n'
+        "  stats.Coins.Value += amount.amount\nend)\n", encoding="utf-8")
+    assert "RG002" not in {f.rule for f in scan_path(path, Config()).findings}

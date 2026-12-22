@@ -61,7 +61,7 @@ def test_blank_lines_above_a_script_only_move_the_findings(tmp_path):
         assert _findings(tmp_path, "\n\n\n" + source) == moved, path.name
 
 
-def test_a_script_cut_off_anywhere_is_still_scanned(tmp_path):
+def test_a_script_cut_off_partway_is_still_scanned(tmp_path):
     for path in FIXTURES:
         source = path.read_text(encoding="utf-8")
         for end in range(0, len(source), 53):
