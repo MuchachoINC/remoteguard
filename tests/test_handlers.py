@@ -477,3 +477,45 @@ def test_functions_inside_a_client_function_body_are_not_handlers(returns):
         "  Sell = function(self, player, n) end,\n} }\n"
     )
     assert [h.remote for h in _handlers(src)] == ["S.Client.Buy", "S.Client.Sell"]
+
+
+@pytest.mark.parametrize("knit", [False, True])
+@pytest.mark.parametrize("before_if", [
+    "local function helper(): Array<number>\n{IF}\nreturn {} end",
+    "local function helper(): Map<string, Array<number>>\n{IF}\nreturn {} end",
+    "local function helper(): Types.List<{ [string]: number? }> --[[ note ]]\n{IF}\nreturn {} end",
+    "local function helper(): Array<(number, string) -> typeof(1 + 2)>\n{IF}\nreturn {} end",
+    "local function helper<T...>(...: T...): T...\n{IF}\nreturn ... end",
+    "local list: Array<number>\n{IF}",
+    "local list = {} :: Array<number>\n{IF}",
+    "local list: Array<number>?\n{IF}",
+    "type List = Array<number>\n{IF}",
+    "local a, b = ...\n{IF}",
+    "local n = 1 > if vip then 1 else 2",
+    "local n = 1 > (if vip then 1 else 2)",
+    "local n = a < b and b > if vip then 1 else 2",
+])
+def test_an_if_after_a_type_does_not_end_the_handler_early(before_if, knit, tmp_path):
+    from remoteguard.config import Config
+    from remoteguard.scan import scan_path
+
+    body = before_if.replace("{IF}", "if vip then print(1) end") + \
+        "\nlocal inner; inner = function(self, player, n) store.Value = n end\nstore.Value = amount\nend"
+    src = (f"local S = Knit.CreateService {{ Client = {{\nBuy = function(self, player, amount, ...)\n{body},\n}} }}\n" if knit
+           else f"Buy.OnServerEvent:Connect(function(player, amount, ...)\n{body})\n")
+    path = tmp_path / "Shop.luau"
+    path.write_text(src, encoding="utf-8")
+    result = scan_path(path, Config())
+    line = src.split("\n").index("store.Value = amount") + 1
+    assert result.handlers == 1
+    assert {"RG001", "RG002"} <= {f.rule for f in result.findings if f.line == line}
+
+
+def test_generic_types_before_many_ifs_stay_within_the_work_limit():
+    from remoteguard.handlers import analysis_budget
+
+    src = "R.OnServerEvent:Connect(function(player, amount)\n" + \
+        "local x: Map<string, Array<number>>\nif amount then print(1) end\n" * 3_000 + "end)\n"
+    with analysis_budget(4_000_000):
+        (handler,) = _handlers(src)
+    assert handler.body[-1].value == "end"

@@ -15,8 +15,8 @@ _MAX_HANDLER_NESTING = 500
 _OPENERS = frozenset({"function", "if", "do", "repeat"})
 # After these an `if` starts an expression (`x = if a then b else c`), not a block.
 _EXPR_KEYWORDS = frozenset({"return", "and", "or", "not", "in"})
-# `?` only ends an optional type, so an `if` after it starts a statement.
-_NO_EXPR_OPS = frozenset({")", "]", "}", ";", "?"})
+# `?` only ends an optional type and `...` a value, so an `if` after them starts a statement.
+_NO_EXPR_OPS = frozenset({")", "]", "}", ";", "?", "..."})
 _PAIRS = {"(": ")", "[": "]", "{": "}"}
 
 
@@ -64,9 +64,54 @@ def _is(tok: Token, value: str) -> bool:
     return tok.kind in ("op", "keyword") and tok.value == value
 
 
-def _is_expr_if(prev: Token | None) -> bool:
-    if prev is None:
+_MAX_GENERIC_TOKENS = 256
+_TYPE_OPS = frozenset({",", ".", "...", ":", "?", "|", "&", "->"})
+
+
+def _closes_generic(tokens: list[Token], i: int) -> bool:
+    """The `>` at i ends a type such as `Array<number>` rather than comparing two values."""
+    stack = [">"]
+    for j in range(i - 1, max(-1, i - 1 - _MAX_GENERIC_TOKENS), -1):
+        spend()
+        tok = tokens[j]
+        if tok.kind == "comment":
+            continue
+        if tok.kind == "op" and tok.value in (">", ")", "]", "}"):
+            stack.append(tok.value)
+        elif tok.kind == "op" and tok.value in ("(", "[", "{"):
+            if stack.pop() != _PAIRS[tok.value]:
+                return False
+        elif stack[-1] == ")":
+            continue  # function type parameters, or the expression in `typeof(...)`
+        elif _is(tok, "<"):
+            if stack.pop() != ">":
+                return False
+            if not stack:
+                before = _previous(tokens, j)
+                return before >= 0 and tokens[before].kind == "name"
+        elif not (tok.kind in ("name", "string") or (tok.kind == "op" and tok.value in _TYPE_OPS)
+                  or (tok.kind == "keyword" and tok.value in ("nil", "true", "false"))):
+            return False
+    return False
+
+
+def _previous(tokens: list[Token], i: int) -> int:
+    """Index of the last token before i that is not a comment, or -1."""
+    i -= 1
+    while i >= 0 and tokens[i].kind == "comment":
+        spend()
+        i -= 1
+    return i
+
+
+def is_expr_if(tokens: list[Token], i: int) -> bool:
+    """The `if` at i starts an expression (`x = if a then b else c`), not a statement."""
+    p = _previous(tokens, i)
+    if p < 0:
         return False
+    prev = tokens[p]
+    if _is(prev, ">"):
+        return not _closes_generic(tokens, p)
     if prev.kind == "op":
         return prev.value not in _NO_EXPR_OPS
     return prev.kind == "keyword" and prev.value in _EXPR_KEYWORDS
@@ -86,7 +131,6 @@ def match_block_end(
     """
     last = len(tokens) - 1
     depth = 0
-    prev: Token | None = None
     for i in range(start_index, len(tokens)):
         spend()
         tok = tokens[i]
@@ -95,7 +139,7 @@ def match_block_end(
         if header_end is not None and start_index < i <= header_end:
             continue
         if tok.kind == "keyword":
-            if tok.value in _OPENERS and not (tok.value == "if" and _is_expr_if(prev)):
+            if tok.value in _OPENERS and not (tok.value == "if" and is_expr_if(tokens, i)):
                 depth += 1
                 if max_depth is not None and depth > max_depth:
                     return -1
@@ -103,7 +147,6 @@ def match_block_end(
                 depth -= 1
                 if depth <= 0:
                     return i
-        prev = tok
     return last
 
 
@@ -190,9 +233,6 @@ _TYPEOF_NAMES = frozenset({
     "NumberSequence", "Ray", "Rect", "Region3", "Region3int16", "TweenInfo", "UDim", "UDim2",
     "Vector2", "Vector2int16", "Vector3", "Vector3int16",
 })
-
-
-_MAX_GENERIC_TOKENS = 256
 
 
 def _generic_names(nc: list[Token], lt: int) -> set[str]:
@@ -362,7 +402,7 @@ def _observe_scope(
         scopes.append(_Scope("function", names))
     elif tok.value == "if":
         prev = nc[i - 1] if i else None
-        expression = _is_expr_if(prev) or i == expression_start or (
+        expression = is_expr_if(nc, i) or i == expression_start or (
             scope.kind == "if-expression" and prev is not None and _is(prev, "then")
         )
         scopes.append(_Scope("if-expression" if expression else "if"))
@@ -418,7 +458,7 @@ def _field_functions(nc: list[Token]) -> dict[str, int]:
                 brackets.pop()  # a level left open by malformed code ends with its bracket
             brackets.pop()
         elif tok.kind == "keyword" and tok.value == "if" and (
-            (brackets and brackets[-1] != "do") or _is_expr_if(nc[i - 1] if i else None)
+            (brackets and brackets[-1] != "do") or is_expr_if(nc, i)
         ):
             pass  # `if a then b else c` used as a value has no `end`
         elif tok.kind == "keyword" and tok.value in ("function", "if", "do", "repeat"):
