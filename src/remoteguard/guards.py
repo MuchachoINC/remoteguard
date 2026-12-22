@@ -33,8 +33,10 @@ def _has_exit(nc: list[Token], a: int, b: int) -> bool:
         elif depth == 0:
             if tok.kind == "keyword" and tok.value in ("return", "break", "continue"):
                 return True
-            if tok.value == "error" and is_op(at(nc, i + 1), "("):
-                return True
+            if tok.value == "error" and is_op(at(nc, i + 1), "(") and (
+                not is_op(at(nc, i - 1), ".", ":") or (i >= 2 and nc[i - 2].value == "_G")
+            ):
+                return True  # `Log.error("bad")` only logs
             if tok.value == "Kick" and is_op(at(nc, i - 1), ":"):
                 return True
     return False
@@ -86,7 +88,8 @@ def _type_forms(cond: list[Token], p: str) -> list[bool]:
         ):
             end = close_paren(cond, i + 3)
             spend(end - i)
-            if any(x.value == p and x.kind == "name" for x in cond[i + 4 : end]):
+            if any(cond[x].value == p and cond[x].kind == "name" and not is_op(cond[x - 1], ".", ":")
+                   for x in range(i + 4, min(end, len(cond)))):
                 after = at(cond, end + 1)
                 nil_cmp = is_op(after, "==") and _is_nil(at(cond, end + 2))
                 forms.append(is_op(at(cond, i - 1), "not") or nil_cmp)
@@ -101,6 +104,8 @@ def _bound_pred(cond: list[Token], p: str) -> bool:
     return any(
         t.value == p
         and t.kind == "name"
+        # `item.price > 5` bounds another table's field, not p; `price.price` is p's own
+        and (not is_op(at(cond, i - 1), ".", ":") or (i >= 2 and cond[i - 2].value == p))
         and (is_op(at(cond, i - 1), *_COMPARE) or is_op(at(cond, i + 1), *_COMPARE))
         for i, t in enumerate(cond)
     )
