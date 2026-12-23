@@ -39,6 +39,15 @@ _SINK_FIELDS = frozenset({"Health", "Value", "MaxHealth", "WalkSpeed", "JumpPowe
 _MONEY_SUBSTR = ("cash", "coin", "gold", "money", "currency", "points", "balance")
 _MONEY_WORDS = ("xp", "gem")
 _ARITH = frozenset({"+", "-", "*", "/", "//", "%", "^"})
+# Calls that use their argument as it is, so nothing is left to check further down.
+_ACTING_METHODS = _SINK_METHODS | {
+    "AddItem", "AddTag", "ApplyDescription", "ApplyImpulse", "Fire", "GetAsync", "Invoke", "Kick", "LoadAnimation",
+    "LoadAsset", "MoveTo", "PivotTo", "PostAsync", "PublishAsync", "RemoveAsync", "RequestAsync", "ReserveServer",
+    "SetAttribute", "SetNetworkOwner", "SetPrimaryPartCFrame", "Teleport", "TeleportAsync"}
+_BUILTIN_CALLS = frozenset({"assert", "error", "getmetatable", "ipairs", "next", "pairs", "pcall", "rawequal", "rawget",
+                            "rawlen", "rawset", "setmetatable", "unpack", "xpcall"})
+_BUILTIN_PREFIXES = ("bit32.", "buffer.", "coroutine.", "debug.", "os.", "table.", "task.", "utf8.", "BrickColor.",
+                     "CFrame.", "Color3.", "Enum.", "Instance.", "Ray.", "TweenInfo.", "UDim.", "UDim2.", "Vector2.", "Vector3.")
 _EXEC_CALLS = frozenset({"loadstring", "require", "getfenv", "setfenv", "Instance.new"})
 _LOOKUP_ROOTS = frozenset({"game", "workspace", "ServerStorage", "ReplicatedStorage"})
 _RATE_SUBSTR = ("cooldown", "debounce", "lastfired", "lastused", "ratelimit", "throttle")
@@ -57,7 +66,7 @@ class Finding:
     snippet: str
 
 
-# name -> (params, body tokens without comments, defined with a colon)
+# name -> its definitions, each (params, body tokens without comments, defined with a colon)
 _Funcs = dict
 
 
@@ -90,12 +99,12 @@ def functions_for_file(tokens: list[Token]) -> dict:
             continue
         parsed = _parse_function(nc, i)
         if parsed is None:
-            funcs.setdefault(name, ((), (), colon))
+            funcs.setdefault(name, []).append(((), (), colon))
             continue
         params, header_end = parsed
         end = match_block_end(nc, i)
         spend(max(0, end - header_end))
-        funcs.setdefault(name, (tuple(params), tuple(nc[header_end + 1 : end]), colon))
+        funcs.setdefault(name, []).append((tuple(params), nc[header_end + 1 : end], colon))
     return funcs
 
 
@@ -109,6 +118,7 @@ class _Ctx:
         self.findings: list[Finding] = []
         self.tag_services = tag_services
         self.fixed_tables = fixed_tables
+        self.verdicts: dict[tuple, int] = {}  # (helpers entered, helper, parameter) -> verdict
 
     def add(self, rule: str, line: int, message: str, hint: str, severity: str | None = None) -> None:
         text = self.lines[line - 1].strip() if 0 < line <= len(self.lines) else ""
@@ -141,8 +151,8 @@ def _benign(nc: list[Token], u: int) -> bool:
     return bool(name) and (last_segment(name) in _BENIGN_CALLS or name.startswith(_BENIGN_PREFIXES))
 
 
-def _unknown_callee(ctx: _Ctx, u: int) -> str | None:
-    name = _call_of(ctx.nc, u)
+def _unknown_callee(ctx: _Ctx, nc: list[Token], u: int) -> str | None:
+    name = _call_of(nc, u)
     if not name or name.replace(":", ".") in ctx.locals or last_segment(name).lower().startswith(("validate", "check", "is")):
         return None
     return name.replace(":", ".")
@@ -358,31 +368,59 @@ def _unguarded(nc: list[Token], p: str) -> list[int]:
             if not _benign(nc, u) and not check(nc, p, u, "type") and not inline_checked(nc, p, u)]
 
 
-def _helper_validates(ctx: _Ctx, u: int) -> bool:
-    """One level: the same-file function receiving nc[u] type-guards that parameter."""
-    name = _call_of(ctx.nc, u)
-    entry = ctx.locals.get(name.replace(":", ".")) if name else None
-    if not entry:
-        return False
-    params, body, def_colon = entry
-    call_colon = ":" in name
-    idx = _arg_index(ctx.nc, u) + (call_colon and not def_colon) - (def_colon and not call_colon)
+_SAFE, _UNSEEN, _BAD = 0, 1, 2
+_HELPER_DEPTH = 3
+
+
+def _acts_on(nc: list[Token], u: int, name: str) -> bool:
+    """The call receiving nc[u] uses it as it is: a Roblox or Luau function, not one that could check it."""
+    return bool(last_segment(name) in _ACTING_METHODS or name in _BUILTIN_CALLS or name.startswith(_BUILTIN_PREFIXES)
+                or _sink(nc, u) or _exec_sink(nc, u))
+
+
+def _verdict(ctx: _Ctx, nc: list[Token], p: str, u: int, entered: tuple) -> int:
+    """How an unguarded use ends: checked further down, passed out of sight, or used as it is."""
+    if lookup_guarded(nc, p, u, _fixed_tables(ctx)):
+        return _SAFE
+    name = _call_of(nc, u)
+    if not name:
+        return _BAD
+    helpers = ctx.locals.get(name.replace(":", "."))
+    if not helpers:
+        # RG002 to RG004 only read the handler itself, so a sink inside a helper has to count here.
+        return _UNSEEN if _unknown_callee(ctx, nc, u) and not (entered and _acts_on(nc, u, name)) else _BAD
+    if len(entered) == _HELPER_DEPTH:
+        return _BAD
+    key = (*entered, (name, _arg_index(nc, u)))
+    if key not in ctx.verdicts:
+        ctx.verdicts[key] = _BAD if key[-1] in entered else max(_helper_verdict(ctx, h, key) for h in helpers)
+    return ctx.verdicts[key]
+
+
+def _helper_verdict(ctx: _Ctx, helper: tuple, entered: tuple) -> int:
+    """The worst end of the parameter that the last call in `entered` fills, inside that same-file function."""
+    params, body, def_colon = helper
+    name, idx = entered[-1]
+    idx += (":" in name) - def_colon
     if not 0 <= idx < len(params):
-        return False
+        return _BAD
     spend(len(body))
-    return not _unguarded(list(body), params[idx])
+    worst = _SAFE
+    for u in _unguarded(body, params[idx]):
+        worst = max(worst, _verdict(ctx, body, params[idx], u, entered))
+        if worst == _BAD:
+            break
+    return worst
 
 
 def _rg001(ctx: _Ctx, p: str) -> None:
     nc = ctx.nc
-    fixed = _fixed_tables(ctx)
-    bad = [u for u in _unguarded(nc, p) if not _helper_validates(ctx, u) and not lookup_guarded(nc, p, u, fixed)]
-    if not bad:
+    found = [(u, v) for u in _unguarded(nc, p) if (v := _verdict(ctx, nc, p, u, ())) != _SAFE]
+    if not found:
         return
-    callees = [_unknown_callee(ctx, u) for u in bad]
-    line = nc[bad[0]].line
-    if all(callees):
-        ctx.add("RG001", line, f"'{p}' is passed to {callees[0]}(), so I can't see whether it is validated.",
+    line = nc[found[0][0]].line
+    if all(v == _UNSEEN for _, v in found):
+        ctx.add("RG001", line, f"'{p}' is passed to {_call_of(nc, found[0][0]).replace(':', '.')}(), so I can't see whether it is validated.",
                 f"Check typeof({p}) before passing it on, or confirm the callee validates it.", "low")
     else:
         ctx.add("RG001", line, f"Client-supplied '{p}' is used before any type check; a type annotation is not a runtime check.",

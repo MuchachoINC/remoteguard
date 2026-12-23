@@ -8,9 +8,12 @@ Upgrading: handlers connected with lowercase `:connect` are checked for the firs
 
 - Handlers connected with the old lowercase spelling, `remote.OnServerEvent:connect(...)`, are checked like `:Connect`. Roblox still runs them.
 - An `if` expression directly inside another, such as `local n = if a then 1 else if b then 2 else 3`, is read as part of the value. Before, the inner `if` was taken for a statement, so the handler seemed to end too late and a check could seem to cover code it doesn't.
+- A call is recognized when the line above it ends in a name. After `local a = b`, the call `require(name)` on the next line was read as `brequire(name)`, so RG004 missed it. RG002 was not affected.
+- When a file has two functions with the same name, both must check the value. Before, only the first one was read.
 
 ### False alarms removed
 
+- RG001 follows a value through functions in the same file, up to three deep instead of one. When the last one checks it, or looks it up in a fixed table, there is no finding. When a value is only passed on to another file, the finding is low instead of high.
 - Findings in test files are reported as low instead of their usual severity, so they no longer fail CI at the default threshold. A test file is one named like `Shop.spec.luau` or `Shop.test.lua`, or one inside a lowercase `test`, `tests`, `spec`, `specs` or `__tests__` folder. Files mapped by a Rojo sourcemap keep their severity.
 - RG001 follows a type check inside the expression that uses the value: `if type(x) == "number" then x else 0`, `type(x) == "table" and x or {}`, `typeof(x) ~= "string" or x == ""`, over several lines too. Only the part that is skipped when the check fails is covered. A use in the other branch, a check joined with `or`, and code after the expression keep the finding.
 
