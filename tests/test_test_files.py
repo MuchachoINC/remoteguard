@@ -50,12 +50,19 @@ def test_test_files_do_not_fail_the_default_threshold(tmp_path, capsys):
     assert main(["scan", str(tmp_path), "--fail-on", "low"]) == 1
 
 
+def test_only_folders_inside_the_scanned_path_count(tmp_path):
+    path = _write(tmp_path, "tests/Shop.server.luau")
+    for scanned in (path, path.parent):  # asked for directly
+        assert "high" in {f.severity for f in scan_path(scanned, Config()).findings}
+
+
 def test_the_lower_severity_does_not_change_the_baseline_fingerprint(tmp_path):
     from remoteguard.baseline import fingerprint
 
     _write(tmp_path, "tests/Shop.server.luau")
     low = scan_path(tmp_path, Config()).findings
     full = scan_path(tmp_path, Config(), mapped={"tests/Shop.server.luau": None}).findings
+    assert {f.severity for f in low} == {"low"} and "high" in {f.severity for f in full}
     assert [fingerprint(f) for f in low] == [fingerprint(f) for f in full]
 
 
