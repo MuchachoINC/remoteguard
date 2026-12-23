@@ -47,28 +47,41 @@ The four high findings left are real: a client can destroy any instance it names
 
 ## On projects it was not tuned on
 
-The eight projects above helped shape the rules, so they flatter the tool. On 2026-12-22, version 0.3.0 was also run on 30 other open-source projects that had no part in building it. They came from a fixed shuffle of GitHub search results. RemoteGuard reported 427 high findings on them. Up to 12 per project were checked, 179 in all, and each one was labelled twice, separately.
+The eight projects above helped shape the rules, so they flatter the tool. On 2026-12-22 it was also run on two sets of 30 other open-source projects, taken in order from a fixed shuffle of GitHub search results.
 
-| Result | High findings |
-| --- | ---: |
-| Real problem | 27 (15%) |
-| The check is missing, but the worst result is an error in that one call | 88 (49%) |
-| False alarm | 64 (36%) |
+- **First set, version 0.3.0.** 427 high or critical findings. The false alarms here decided what to fix next.
+- **Second set, the code after those fixes** (commit `70f65ea`, not released yet). 352 high or critical findings. They had not been scanned before that code was final.
 
-Most of the false alarms had one of four causes:
+Up to 12 findings per project were checked against the code. Each one was labelled twice, separately, and a third reading settled the differences.
 
-- The type is checked on the line that uses the value, such as `if type(x) == "number" then x else 0` (21).
-- The file is a test (15).
-- The script is an old copy the game no longer runs (12).
-- A networking library checks the type before the handler runs (9).
+| Result | First set | Second set |
+| --- | ---: | ---: |
+| Findings checked | 179 | 138 |
+| Real problem | 27 (15%) | 31 (22%) |
+| The check is missing, but the harm is small, such as an error in that one call | 88 (49%) | 50 (36%) |
+| False alarm | 64 (36%) | 57 (41%) |
 
-Another 40 handlers were picked at random and read in full. Six client values in them could be abused, and RemoteGuard reported four.
+The fixes cut the false alarms in the first set from 64 to 29, but they did little for the second. Version 0.3.0 reports 279 high or critical findings there, and only 16 of them went away. Reading handlers connected with lowercase `:connect` helped more: of the 14 checked findings that 0.3.0 does not report, 8 are real, all in one project that uses that spelling.
+
+Treat the percentages as rough. In the second set the two readings differed on about a quarter of the findings, and eight labels were corrected after a last check.
+
+Causes of the 57 false alarms in the second set:
+
+- The value is checked where RemoteGuard doesn't look, mostly in a helper function or by a lookup in a table of known names (26).
+- The file is an old or working copy that isn't part of the game (13).
+- The script can't load, because a module it needs is missing or broken (10).
+- The file is a test or sample (6).
+- The line only runs in Studio (2).
+
+Another 119 handlers, 40 from the first set and 79 from the second, were picked at random and read in full. They had 19 client values that could be abused, and RemoteGuard reported 8. Five of the 11 misses reach the handler through a wrapper around the remote.
 
 The projects are not named here, because some of these problems are still in games people play.
 
 ## Known misses
 
-- Version 0.3.0 does not read handlers connected with the old lowercase `:connect`. The 30 projects had about 90 of them. Later versions read them.
+- Version 0.3.0 does not read handlers connected with the old lowercase `:connect`. The first set above had about 90 of them. The code after 0.3.0 reads them.
+- Handlers written as `function remote.OnServerInvoke(player, ...)` are not read. Seven of the 60 projects above use that form, about 70 times.
+- For `instance[property] = value`, RG001 names the instance and the value but not the property name.
 - RG002 accepts `if amount <= 0 then return end` as a range check. It does not notice that the upper limit is missing.
 - NevermoreEngine binds ten of its server handlers through its own `Remoting` class (`self._remoting.Name:Connect(function(player, ...)` and `:Bind(`). RemoteGuard does not read these yet, so the nine handlers in the table are only about half of that project's.
 
