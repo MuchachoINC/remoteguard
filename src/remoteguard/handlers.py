@@ -776,8 +776,10 @@ def _definition(nc: list[Token], i: int) -> int:
         return -1
     if not (_is(nc[i + 1], "(") or _is(nc[i + 1], "<")):
         return -1
-    start = _expr_start(nc, i)
-    return start - 1 if start and _is(nc[start - 1], "function") else -1
+    while i > 1 and _is(nc[i - 1], ".") and nc[i - 2].kind == "name":
+        spend()
+        i -= 2
+    return i - 1 if i and _is(nc[i - 1], "function") else -1
 
 
 def _own_tables(nc: list[Token]) -> frozenset[str]:
@@ -792,29 +794,38 @@ def _own_tables(nc: list[Token]) -> frozenset[str]:
             around.pop()
         elif _is(tok, "{"):
             made = k > 1 and _is(nc[k - 1], "(") and nc[k - 2].value == "setmetatable"
-            name = _assigned_name(nc, k - 3 if made else k - 1)
+            names = _assigned_names(nc, k - 3 if made else k - 1)
             if around:
-                name = f"{around[-1]}.{name}" if name and around[-1] else ""
+                name = f"{around[-1]}.{names[0]}" if names[0] and around[-1] else ""
+            else:
+                name = names[0] if len(names) == 1 else ""  # not sure which one of `a, b = {}, c`
             around.append(name)
             found.add(name)
         elif _is(tok, "=") and not around and k + 1 < len(nc) and not _is(nc[k + 1], "{") and nc[k + 1].value != "setmetatable":
-            others.add(_assigned_name(nc, k))
+            others.update(_assigned_names(nc, k))
     return frozenset(found - others)
 
 
-def _assigned_name(nc: list[Token], k: int) -> str:
-    """`Net.Server` in `Net.Server = ...` and `Net` in `local Net: Type = ...`, where nc[k] is the `=`, or an empty text."""
-    if k < 1 or not _is(nc[k], "="):
-        return ""
-    for n in range(k - 1, max(k - _TYPE_LENGTH, 1), -1):
-        spend()
-        if _is(nc[n], ":") and _is(nc[n - 2], "local") and _skip_type(nc, n + 1) == k:
-            return nc[n - 1].value
-        if nc[n].kind == "keyword" and nc[n].value not in ("nil", "true", "false"):
+def _assigned_names(nc: list[Token], k: int) -> list[str]:
+    """`Net.Server` in `Net.Server = ...`, `Net` in `local Net: Type = ...`, or `b` and `a` in `a, b = ...`,
+    where nc[k] is the `=`. One empty text when it assigns nothing with a name."""
+    names: list[str] = []
+    end = k if k > 0 and _is(nc[k], "=") else 0  # just past a target, with its type
+    while end > 0:
+        name = end - 1
+        for n in range(end - 1, max(end - _TYPE_LENGTH, 1), -1):
+            spend()
+            if _is(nc[n], ":") and (_is(nc[n - 2], "local") or _is(nc[n - 2], ",")) and _skip_type(nc, n + 1) == end:
+                name = n - 1
+                break
+            if nc[n].kind == "keyword" and nc[n].value not in ("nil", "true", "false"):
+                break
+        if nc[name].kind != "name":
             break
-    if nc[k - 1].kind != "name":
-        return ""
-    return "".join(tok.value for tok in nc[_expr_start(nc, k - 1):k])
+        start = _expr_start(nc, name)
+        names.append("".join(tok.value for tok in nc[start:name + 1]))
+        end = start - 1 if start and _is(nc[start - 1], ",") else 0
+    return names or [""]
 
 
 def find_handlers(

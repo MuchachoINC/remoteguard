@@ -673,6 +673,7 @@ def test_a_call_or_another_name_is_not_a_defined_handler():
     "local Net: { [string]: any } = {}\nfunction Net.OnServerInvoke(name: string, callback) end",
     "local Net = { Server = {} }\nfunction Net.Server.OnServerInvoke(name, callback) end",
     "local Net = { Shared = { 1, { 2 } }, Server = {} }\nfunction Net.Server.OnServerInvoke(name, callback) end",
+    "local Net = { Shared = Shared, Server = {} }\nfunction Net.Server.OnServerInvoke(name, callback) end",
     "local Net = {}\nNet.Server = {}\nfunction Net.Server.OnServerInvoke(name, callback) end",
 ])
 def test_a_function_that_registers_handlers_is_not_one(source):
@@ -692,6 +693,11 @@ def test_a_function_that_registers_handlers_is_not_one(source):
     "local function f()\nlocal Buy = {}\nend\nlocal Buy: RemoteFunction = Remotes.Buy\nfunction Buy.OnServerInvoke(from, id) end",
     "local Net = { Buy = {} }\nNet.Buy = Remotes.Buy\nfunction Net.Buy.OnServerInvoke(from, id) end",
     "local Net = {}\nNet = Remotes\nfunction Net.OnServerInvoke(from, id) end",
+    "local r = {}\nr, _ = Instance.new('RemoteFunction')\nfunction r.OnServerInvoke(from, id) end",
+    "local r, f = {}, 1\nr, f = Remotes.Buy, 2\nfunction r.OnServerInvoke(from, id) end",
+    "local a, r = {}, Remotes.Buy\nfunction r.OnServerInvoke(from, id) end",
+    "local r = {}\nf, r = 2, Remotes.Buy\nfunction r.OnServerInvoke(from, id) end",
+    "local r = {}\nfunction f()\nlocal a: number, r, _: any = 1, Remotes.Buy\nfunction r.OnServerInvoke(from, id) end\nend",
     "local Buy = Remotes[{}]\nfunction Buy.OnServerInvoke(from, id) end",
     "local Buy = find({ name = 'Buy' })\nfunction Buy.OnServerInvoke(from, id) end",
     "if Buy == {} then end\nfunction Buy.OnServerInvoke(from, id) end",
@@ -710,3 +716,11 @@ def test_many_registering_functions_stay_within_the_work_limit(tmp_path):
     target = tmp_path / "Shop.server.luau"
     target.write_text(source, encoding="utf-8")
     assert scan_path(target, Config()).warnings == []
+
+
+def test_a_long_chain_of_calls_stays_within_the_work_limit(tmp_path):
+    source = "r.OnServerInvoke = function(player, id) id.Parent = nil end\nx" + ".OnServerInvoke()" * 3000 + "\n"
+    target = tmp_path / "Shop.server.luau"
+    target.write_text(source, encoding="utf-8")
+    result = scan_path(target, Config())
+    assert result.warnings == [] and result.handlers == 1
