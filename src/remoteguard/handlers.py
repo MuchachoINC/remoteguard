@@ -22,6 +22,7 @@ _NO_EXPR_OPS = frozenset({")", "]", "}", ";", "?", "..."})
 _PAIRS = {"(": ")", "[": "]", "{": "}"}
 PLAYER_NAMES = frozenset({"player", "plr", "p", "sender", "client", "caller", "plyr", "ply", "who"})
 PLAYER_WORDS = ("player", "plr", "plyr")
+_TYPE_LENGTH = 60  # tokens looked at for the annotation in `local Net: { [string]: any } = {}`
 
 
 class AnalysisLimit(RuntimeError):
@@ -771,19 +772,49 @@ def names_a_player(name: str) -> bool:
 
 def _definition(nc: list[Token], i: int) -> int:
     """Index of the `function` in `function Remotes.Buy.OnServerInvoke(` when nc[i] is the last name, else -1."""
-    if i < 3 or nc[i].value != "OnServerInvoke" or not _is(nc[i - 1], ".") or i + 1 >= len(nc) or not _is(nc[i + 1], "("):
+    if i < 3 or nc[i].value != "OnServerInvoke" or not _is(nc[i - 1], ".") or i + 1 >= len(nc):
+        return -1
+    if not (_is(nc[i + 1], "(") or _is(nc[i + 1], "<")):
         return -1
     start = _expr_start(nc, i)
     return start - 1 if start and _is(nc[start - 1], "function") else -1
 
 
 def _own_tables(nc: list[Token]) -> frozenset[str]:
-    """Names the file gives a table: `local Remotes = {}`."""
+    """The names that only ever stand for a table written out in the file: `Net` and `Net.Server` in
+    `local Net = { Server = {} }`."""
     spend(len(nc))
-    return frozenset(
-        nc[k - 1].value for k in range(1, len(nc) - 1)
-        if _is(nc[k], "=") and _is(nc[k + 1], "{") and nc[k - 1].kind == "name"
-    )
+    found: set[str] = set()
+    others: set[str] = set()
+    around: list[str] = []  # the name of each table that is open here
+    for k, tok in enumerate(nc):
+        if _is(tok, "}") and around:
+            around.pop()
+        elif _is(tok, "{"):
+            made = k > 1 and _is(nc[k - 1], "(") and nc[k - 2].value == "setmetatable"
+            name = _assigned_name(nc, k - 3 if made else k - 1)
+            if around:
+                name = f"{around[-1]}.{name}" if name and around[-1] else ""
+            around.append(name)
+            found.add(name)
+        elif _is(tok, "=") and not around and k + 1 < len(nc) and not _is(nc[k + 1], "{") and nc[k + 1].value != "setmetatable":
+            others.add(_assigned_name(nc, k))
+    return frozenset(found - others)
+
+
+def _assigned_name(nc: list[Token], k: int) -> str:
+    """`Net.Server` in `Net.Server = ...` and `Net` in `local Net: Type = ...`, where nc[k] is the `=`, or an empty text."""
+    if k < 1 or not _is(nc[k], "="):
+        return ""
+    for n in range(k - 1, max(k - _TYPE_LENGTH, 1), -1):
+        spend()
+        if _is(nc[n], ":") and _is(nc[n - 2], "local") and _skip_type(nc, n + 1) == k:
+            return nc[n - 1].value
+        if nc[n].kind == "keyword" and nc[n].value not in ("nil", "true", "false"):
+            break
+    if nc[k - 1].kind != "name":
+        return ""
+    return "".join(tok.value for tok in nc[_expr_start(nc, k - 1):k])
 
 
 def find_handlers(
@@ -891,11 +922,11 @@ def find_handlers(
         if drop_self:
             # `function Service.Client.Method(self, player, ...)` names the service table first.
             params = params[1:]
-        if 0 <= definition == i - 3 and not (params and (names_a_player(params[0]) or params[0].startswith("_"))):
+        if definition >= 0 and not (params and (names_a_player(params[0]) or params[0].startswith("_"))):
             # `function Net.OnServerInvoke(name, callback)` on the file's own table registers a handler.
             if own_tables is None:
                 own_tables = _own_tables(nc)
-            if nc[i - 2].value in own_tables:
+            if "".join(tok.value for tok in nc[definition + 1:i - 1]) in own_tables:
                 continue
         # The outer function itself does not count toward the nested-block limit.
         end_idx = match_block_end(

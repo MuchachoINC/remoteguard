@@ -648,6 +648,13 @@ def test_a_function_definition_is_the_same_handler_as_an_assignment(remote, tmp_
     assert {(rule, found) for rule, _, _, found, _, _ in defined} == {("RG001", remote), ("RG002", remote)}
 
 
+def test_a_generic_definition_is_a_handler_too(tmp_path):
+    body = "<T, U...>(player: Player, itemId: T, ...: U...)\n  Bank.give(player, itemId.name)\nend\n"
+    defined = _reported(tmp_path, f"function remote.OnServerInvoke{body}")
+    assert defined == _reported(tmp_path, f"remote.OnServerInvoke = function{body}")
+    assert {rule for rule, *_ in defined} == {"RG001"}
+
+
 def test_a_defined_handler_ends_at_its_own_end():
     (h,) = find("function r.OnServerInvoke(plr, a: T, ...): Array<T>\n  if a then use(a) end\nend\nafter()")
     assert (h.remote, h.kind, h.params, h.line) == ("r", "invoke", ["plr", "a", "..."], 1)
@@ -659,10 +666,17 @@ def test_a_call_or_another_name_is_not_a_defined_handler():
     assert find("function r.OnClientInvoke(a) end\nfunction r.OnServerEvent(p, a) end\nfunction r:OnServerInvoke(p, a) end") == []
 
 
-def test_a_function_that_registers_handlers_is_not_one():
-    # `Net.OnServerInvoke("Buy", function(player, id) ... end)`
-    assert find("local Net = {}\nfunction Net.OnServerInvoke(name, callback) end") == []
-    assert find("local Net = {}\nfunction Net.OnServerInvoke() end") == []
+@pytest.mark.parametrize("source", [
+    "local Net = {}\nfunction Net.OnServerInvoke(name, callback) end",
+    "local Net = {}\nfunction Net.OnServerInvoke() end",
+    "local Net = setmetatable({}, {})\nfunction Net.OnServerInvoke(name, callback) end",
+    "local Net: { [string]: any } = {}\nfunction Net.OnServerInvoke(name: string, callback) end",
+    "local Net = { Server = {} }\nfunction Net.Server.OnServerInvoke(name, callback) end",
+    "local Net = { Shared = { 1, { 2 } }, Server = {} }\nfunction Net.Server.OnServerInvoke(name, callback) end",
+    "local Net = {}\nNet.Server = {}\nfunction Net.Server.OnServerInvoke(name, callback) end",
+])
+def test_a_function_that_registers_handlers_is_not_one(source):
+    assert find(source) == []  # it is called as `Net.OnServerInvoke("Buy", function(player, id) ... end)`
 
 
 @pytest.mark.parametrize("source", [
@@ -671,6 +685,16 @@ def test_a_function_that_registers_handlers_is_not_one():
     "local Net = {}\nfunction Net.Buy.OnServerInvoke(from, id) end",
     "local Buy = Remotes.Buy\nfunction Buy.OnServerInvoke(from, id) end",
     "Net.OnServerInvoke = function(from, id) end\nNet = {}",
+    "local Net = {}\nlocal Prices = { Buy = {} }\nfunction Net.Buy.OnServerInvoke(from, id) end",
+    "local Prices = {}\nPrices.Buy = {}\nlocal Buy = Remotes.Buy\nfunction Buy.OnServerInvoke(from, id) end",
+    "local Net = { { Buy = {} } }\nfunction Net.Buy.OnServerInvoke(from, id) end",
+    "local function f()\nlocal Buy = {}\nend\nlocal Buy = Remotes.Buy\nfunction Buy.OnServerInvoke(from, id) end",
+    "local function f()\nlocal Buy = {}\nend\nlocal Buy: RemoteFunction = Remotes.Buy\nfunction Buy.OnServerInvoke(from, id) end",
+    "local Net = { Buy = {} }\nNet.Buy = Remotes.Buy\nfunction Net.Buy.OnServerInvoke(from, id) end",
+    "local Net = {}\nNet = Remotes\nfunction Net.OnServerInvoke(from, id) end",
+    "local Buy = Remotes[{}]\nfunction Buy.OnServerInvoke(from, id) end",
+    "local Buy = find({ name = 'Buy' })\nfunction Buy.OnServerInvoke(from, id) end",
+    "if Buy == {} then end\nfunction Buy.OnServerInvoke(from, id) end",
 ])
 def test_any_other_definition_is_a_handler(source):
     assert len(find(source)) == 1
