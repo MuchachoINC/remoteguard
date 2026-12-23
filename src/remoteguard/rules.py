@@ -5,12 +5,13 @@ import re
 from functools import lru_cache
 from dataclasses import dataclass
 
+from remoteguard.flow import cached, places
 from remoteguard.guards import check, fixed_tables_for_file, inline_bound
-from remoteguard.proofs import INSTANCE_TESTS, number_limit
+from remoteguard.proofs import INSTANCE_TESTS, is_set, number_limit
 from remoteguard.handlers import PLAYER_NAMES, PLAYER_WORDS, Handler, _parse_function, match_block_end, names_a_player, spend
 from remoteguard.inline import inline_checked
 from remoteguard.tokenizer import Token, tokenize
-from remoteguard.tokutil import at, callee, enclosing_parens, is_op, last_segment, stmt_start, strip, uses
+from remoteguard.tokutil import at, callee, close_square, enclosing_parens, is_op, last_segment, stmt_start, strip, uses
 
 RULES: dict[str, tuple[str, str]] = {
     "RG001": ("high", "Client argument used before a type check"),
@@ -38,6 +39,7 @@ _SINK_FIELDS = frozenset({"Health", "Value", "MaxHealth", "WalkSpeed", "JumpPowe
 _MONEY_SUBSTR = ("cash", "coin", "gold", "money", "currency", "points", "balance")
 _MONEY_WORDS = ("xp", "gem")
 _ARITH = frozenset({"+", "-", "*", "/", "//", "%", "^"})
+_TESTS = ("==", "~=", "<", ">", "<=", ">=")
 # Calls that use their argument as it is, so nothing is left to check further down.
 _ACTING_METHODS = _SINK_METHODS | {
     "AddItem", "AddTag", "ApplyDescription", "ApplyImpulse", "AwardBadge", "Blockcast", "ChangeState", "Fire", "GetAsync",
@@ -211,8 +213,78 @@ def _benign(nc: list[Token], u: int) -> bool:
         return True  # `assert(id, "missing")` on its own only tests the value
     if name == "table.find" and is_op(prev, ","):
         return True  # what is searched for, not the table that is searched
-    return _logged(nc, u) or (
+    return _field_tested(nc, u) or _logged(nc, u) or (
         bool(name) and (last_segment(name) in _BENIGN_CALLS or name.startswith(_BENIGN_PREFIXES)))
+
+
+def _field_tested(nc: list[Token], u: int) -> bool:
+    """A field of nc[u] is only tested: `if data.kind == "x"`, `if dir.Magnitude > 0`, `if data.ready then`."""
+    end = u + 1
+    while is_op(at(nc, end), ".", "["):
+        if is_op(nc[end], "."):
+            end += 2
+            continue
+        close = close_square(nc, end)
+        if close is None or any(_is_call(nc, k) for k in range(end + 2, close)):
+            return False
+        end = close + 1
+    before, after = at(nc, u - 1), at(nc, end)
+    if end == u + 1 or is_op(before, "#") or is_op(after, ":") or _is_call(nc, end):
+        return False
+    if is_op(after, *_TESTS):
+        return before is None or not is_op(before, *_ARITH, "..")
+    if is_op(before, *_TESTS):
+        return not is_op(after, *_ARITH, "..")
+    if is_op(after, "do") and is_op(before, "and", "or"):
+        return _in_while(nc, u)
+    return is_op(before, "not") or (is_op(after, "then", "do") and is_op(before, "if", "elseif", "while", "and", "or")) or (
+        is_op(after, "and", "or") and is_op(before, "if", "elseif", "while"))
+
+
+def _in_while(nc: list[Token], u: int) -> bool:
+    """nc[u] is in the condition of a `while`, not in the header of a `for`, where it says how often the loop runs."""
+    depth = 0
+    for k in range(u - 1, -1, -1):
+        spend()
+        depth += is_op(nc[k], ")", "]", "}") - is_op(nc[k], "(", "[", "{")
+        if not depth and is_op(nc[k], "while", "for"):
+            return nc[k].value == "while"
+    return False
+
+
+def _is_call(nc: list[Token], k: int) -> bool:
+    """What a call is given starts at nc[k]: `f(x)`, `f{ x }` or `f"x"`."""
+    tok = at(nc, k)
+    return tok is not None and (tok.kind == "string" or is_op(tok, "(", "{")) and (
+        nc[k - 1].kind == "name" or is_op(nc[k - 1], ")", "]"))
+
+
+def _brackets(nc: list[Token]) -> list[int]:
+    """For each token, the innermost bracket of any kind that is open there, -1 for none."""
+    spend(len(nc))
+    found, opened = [], [-1]
+    for k, tok in enumerate(nc):
+        if is_op(tok, ")", "]", "}") and len(opened) > 1:
+            opened.pop()
+        found.append(opened[-1])
+        if is_op(tok, "(", "[", "{"):
+            opened.append(k)
+    return found
+
+
+def _sent_back(ctx: _Ctx, nc: list[Token], u: int) -> bool:
+    """nc[u] only goes back to its sender, in a table: `remote:FireClient(player, { id = id })`."""
+    if nc is not ctx.nc or not ctx.h.params or not is_op(at(nc, u - 1), "{", ",", ";", "=") or not is_op(
+            at(nc, u + 1), "}", ",", ";"):
+        return False
+    around = cached(nc, ("brackets",), lambda: _brackets(nc))
+    k = around[u]
+    while k > 0 and is_op(nc[k], "{") and is_op(nc[k - 1], "{", ",", ";", "=", "and", "or", "then", "else"):
+        spend()
+        k = around[k]
+    sender = ctx.h.params[0]
+    return (k > 0 and is_op(nc[k], "(") and callee(nc, k).endswith(":FireClient") and nc[k + 1].value == sender
+            and is_op(at(nc, k + 2), ",") and not any(is_set(nc, x) for x in places(nc, sender)))
 
 
 def _logged(nc: list[Token], u: int) -> bool:
@@ -470,7 +542,7 @@ def _redeclared(nc: list[Token]) -> frozenset[str]:
 
 def _unguarded(ctx: _Ctx, nc: list[Token], p: str, others: tuple[str, ...]) -> list[int]:
     return [u for u in uses(nc, p)
-            if (not _benign(nc, u) or (_call_of(nc, u) or "").replace(":", ".") in ctx.locals)
+            if (not (_benign(nc, u) or _sent_back(ctx, nc, u)) or (_call_of(nc, u) or "").replace(":", ".") in ctx.locals)
             and not check(nc, p, u, "type", others, _fixed_tables(ctx)) and not inline_checked(nc, p, u)]
 
 

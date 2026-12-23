@@ -383,7 +383,7 @@ class Proof:
                 continue
             if tok.value not in declared and k < names[tok.value] and _starts_empty(nc, k):
                 declared[tok.value] = block_end(nc, k), not is_op(at(nc, _after_type(nc, k) + 1), "false")
-            elif _is_set(nc, k):
+            elif is_set(nc, k):
                 del names[tok.value]
         return {name: (k, *declared[name]) for name, k in names.items() if name in declared}
 
@@ -450,7 +450,7 @@ def _set_in_a_function(nc: list[Token], p: str) -> bool:
     own = [(k, block_end(nc, k)) for k in found if shadows(nc, k) or _is_parameter(nc, k)]
     # not where p is a variable of that function itself
     spend(len(found) * len(own))
-    changed = [k for k in found if _is_set(nc, k) and not any(a <= k < b for a, b in own)]
+    changed = [k for k in found if is_set(nc, k) and not any(a <= k < b for a, b in own)]
     return any(nc[start].value == "function" for starts in loops_around(nc, changed).values() for start in starts)
 
 
@@ -522,7 +522,7 @@ def _lasts(nc: list[Token], k: int) -> int | None:
         spend()
         if x >= end:
             break
-        if not _is_set(nc, x):
+        if not is_set(nc, x):
             continue
         if not shadows(nc, x) and not _is_parameter(nc, x):
             return None
@@ -600,7 +600,7 @@ def _new_values(nc: list[Token], p: str, others: tuple[str, ...], size: bool) ->
     defaults: list[tuple[int, bool]] = []
     for k in places(nc, p):
         spend()
-        if not _is_set(nc, k) or shadows(nc, k) or _is_parameter(nc, k):
+        if not is_set(nc, k) or shadows(nc, k) or _is_parameter(nc, k):
             continue
         a = k + 1
         while a < len(nc) and not is_op(nc[a], *ASSIGN_OPS):
@@ -675,7 +675,7 @@ def _names_in(nc: list[Token], a: int, b: int) -> tuple[set[str], set[str], set[
     return names, direct, sizes
 
 
-def _is_set(nc: list[Token], k: int) -> bool:
+def is_set(nc: list[Token], k: int) -> bool:
     """The name at nc[k] gets a value there, or is a new variable of that name."""
     if is_op(at(nc, k - 1), ".", ":"):
         return False

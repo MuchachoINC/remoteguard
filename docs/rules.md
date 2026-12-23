@@ -8,6 +8,8 @@ Use the findings to locate the server-side checks that need attention. For the u
 
 Arithmetic on an unchecked amount or field access on an unchecked payload can fail or select an unintended code path. A Luau type annotation describes the value to the type checker. Add a runtime check before using it. Calls that cross a file boundary can receive a lower severity when the scanner cannot see the validator.
 
+A comparison is not a use: `if data.kind == "open" then` fails for a wrong type and decides nothing else. The finding points at the first line that does something with the value.
+
 The suggested fix names the type to check when the parameter has a plain annotation such as `amount: number` or `target: Vector3`. Optional, union, table, function, and class or alias annotations keep the `"expected"` placeholder, because `typeof()` does not report them by that name.
 
 ```luau
