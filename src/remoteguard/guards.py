@@ -11,7 +11,7 @@ from bisect import bisect_left
 
 from remoteguard.flow import cached, covered, places
 from remoteguard.handlers import spend
-from remoteguard.proofs import BOUND_FUNCS, Proof, is_validator, number_limit, value_end
+from remoteguard.proofs import BOUND_FUNCS, SIDES, Proof, is_validator, number_limit, value_end
 from remoteguard.tokenizer import Token
 from remoteguard.tokutil import (
     ASSIGN_OPS, at, callee, close_paren, close_square, enclosing_parens, in_target_list, is_op, last_segment, stmt_start, strip,
@@ -32,11 +32,10 @@ def check(nc: list[Token], p: str, u: int, kind: str, others: tuple[str, ...] = 
     def ran(what: str) -> bool:
         return _check_ran(nc, p, u, what, others, fixed)
 
-    return (
-        ran(kind)
-        or (kind == "type" and _has_limits(nc, p) and ran("floor") and ran("ceiling"))
-        or (kind == "bound" and inline_bound(nc, u))
-    )
+    if kind == "bound":
+        # one side is enough, but it has to be the same side on every way to nc[u]
+        return any(map(ran, SIDES)) or inline_bound(nc, u)
+    return ran(kind) or (kind == "type" and _has_limits(nc, p) and ran("floor") and ran("ceiling"))
 
 
 def _check_ran(nc: list[Token], p: str, u: int, kind: str, others: tuple[str, ...], fixed: frozenset[str]) -> bool:
@@ -90,7 +89,7 @@ def _helper_checks(nc: list[Token], p: str) -> list[tuple[int, int]]:
 
 def _reassign_checks(nc: list[Token], p: str, kind: str) -> list[int]:
     """Every `p = math.clamp(p, 0, 10)` for a number's size, or `p = tostring(p)` for a type."""
-    if kind not in ("type", "bound"):
+    if kind not in ("type", *SIDES):
         return []
     funcs = _CONVERT_FUNCS if kind == "type" else BOUND_FUNCS
     kept = []

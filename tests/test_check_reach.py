@@ -446,3 +446,113 @@ def test_many_checks_stay_within_the_work_limit(line, tmp_path):
     lines = "\n".join([line] * 1200)
     path.write_text(f"remote.OnServerEvent:Connect(function(player, id, mode)\n{lines}\neval(id)\nend)\n", encoding="utf-8")
     assert scan_path(path, load_config(tmp_path)).warnings == []
+
+
+LOOP = "local found = false\nfor {0} do if {1} then found = true end end\nif not found then return end"
+
+
+@pytest.mark.parametrize("before", [
+    LOOP.format("_, v in mode", "v == id"),
+    LOOP.format("_, v in pairs(mode)", "v == id"),
+    LOOP.format("_, v in ipairs(mode.items)", "v.name == id"),
+    LOOP.format("name in mode", "name == id"),
+    LOOP.format("name in next, mode", "name == id"),
+    "local list = mode.items\n" + LOOP.format("_, v in list", "v == id"),
+    "local found = nil\nfor _, v in mode do if v.name == id then found = v end end\nif not found then return end",
+    "local wanted = mode\nif id ~= wanted then return end",
+    "local wanted = mode\nif typeof(id) ~= wanted then return end",
+    "local first = mode.name\nlocal wanted = first\nif id ~= wanted then return end",
+    "local list = mode\nif not table.find(list, id) then return end",
+    "if typeof(id) ~= `{mode}` then return end",
+    "if typeof(id) ~= `{mode.kind}` then return end",
+    "local wanted = `{mode}`\nif typeof(id) ~= wanted then return end",
+    "local v = mode\nfor v = 1, 3 do log(v) end\nif id ~= v then return end",
+    "local v = mode\nfor _, v in LIST do log(v) end\nif id ~= v then return end",
+    "local v = mode\ndo local v = 1 end\nif id ~= v then return end",
+    "local a, v = 1, mode\nif id ~= v then return end",
+])
+def test_being_equal_to_a_copy_of_another_client_value_proves_nothing(before, tmp_path):
+    assert rules(tmp_path, f"{before}\nnames[1] = id") == {"RG001"}
+
+
+@pytest.mark.parametrize("before", [
+    LOOP.format("_, v in LIST", "v == id"),
+    LOOP.format("_, v in Shop:GetItems(mode)", "v.name == id"),
+    "for _, v in mode do log(v) end\n" + LOOP.format("_, v in LIST", "v == id"),
+    "do local v = mode end\nlocal v = LIST[1]\nif id ~= v then return end",
+    "local item = ITEMS[mode]\nif item.name ~= id then return end",
+    "if typeof(id) ~= `{KIND}` then return end",
+    "if id ~= `{player.UserId}` then return end",
+    "if typeof(id) ~= `string` then return end",
+])
+def test_being_equal_to_a_value_the_server_has_is_a_check(before, tmp_path):
+    assert rules(tmp_path, f"{before}\nnames[1] = id") == set()
+
+
+@pytest.mark.parametrize("value", ["nil", "mode", '"x"'])
+@pytest.mark.parametrize("after", [
+    'local n = typeof(id) == "number" and reset() and (id + 1)',
+    'local n = typeof(id) ~= "number" or reset() and (id + 1)',
+    'local ok = typeof(id) == "number"\nif ok and reset() then\nnames[1] = id + 1\nend',
+])
+def test_a_function_that_sets_the_value_ends_a_check_kept_in_an_expression(value, after, tmp_path):
+    assert rules(tmp_path, f"local function reset()\nid = {value}\nreturn true\nend\n{after}") == {"RG001"}
+
+
+def test_a_function_with_its_own_variable_of_that_name_changes_nothing(tmp_path):
+    before = "local function reset()\nlocal id = 1\nid = 2\nreturn true\nend\n"
+    assert rules(tmp_path, before + 'local n = typeof(id) == "number" and reset() and (id + 1)') == set()
+
+
+def amounts(tmp_path, handler):
+    pay = "stats.Coins.Value += "
+    handler = handler.replace("PAY ", pay) if "PAY " in handler else f"{handler}\n{pay}id"
+    return rules(tmp_path, f'if typeof(id) ~= "number" then return end\n{handler}')
+
+
+@pytest.mark.parametrize("handler", [
+    'if id > 5 then warn("x") end',
+    "if id > 100 then achieve(player) end",
+    "if id > 5 then log() else log() end",
+    "if id > 5 then log() elseif id < 0 then log() end",
+    "if id < 0 or id > 5 then log() end",
+    "if id > 5 and ready then return end",
+    "if ready then if id > 5 then return end end",
+    'local big = id > 5\nif big then warn("x") end',
+    'local total = id * 2\nif total > 5 then warn("x") end\nPAY total',
+    "if id > 0 and id < 5 then log() else PAY id end",
+])
+def test_an_amount_is_only_limited_where_the_comparison_decides_what_runs(handler, tmp_path):
+    assert amounts(tmp_path, handler) == {"RG002"}
+
+
+@pytest.mark.parametrize("handler", [
+    "if id > 5 then return end",
+    "if 5 < id then return end",
+    "if id < 0 or id > 5 then return end",
+    "if not (id >= 1 and id <= LIMIT) then return end",
+    "if id > 0 and id < 5 then PAY id end",
+    "if id > 5 then return elseif id < 0 then log() end",
+    "if id > 5 then log() return else log() end",
+    "local fine = id > 0 and id < 5\nif not fine then return end",
+    "local total = id * 2\nif total < 0 or total > 5 then return end\nPAY total",
+    "if id > 5 then id = 5 end",
+    "id = math.clamp(id, 0, 5)",
+])
+def test_an_amount_with_a_limit_is_not_reported(handler, tmp_path):
+    assert amounts(tmp_path, handler) == set()
+
+
+@pytest.mark.parametrize("handler", [
+    'if typeof(id) ~= "string" and ready then return else names[1] = id end',
+    'if typeof(id) ~= "string" and ready then\nreturn\nelse\nnames[1] = id\nend',
+    'if typeof(id) ~= "string" and ready then return elseif late then names[1] = id end',
+    'if typeof(id) ~= "string" and ready then return; else names[1] = id end',
+    'if typeof(id) ~= "string" and ready then if late then return end else names[1] = id end',
+])
+def test_a_return_without_a_value_does_not_cover_the_next_branch(handler, tmp_path):
+    assert rules(tmp_path, handler) == {"RG001"}
+
+
+def test_a_return_without_a_value_does_not_cover_a_payout_in_the_next_branch(tmp_path):
+    assert amounts(tmp_path, "if id >= 100 and ready then return else PAY id end") == {"RG002"}

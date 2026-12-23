@@ -20,7 +20,7 @@ local item = catalog[itemId]
 These count as a check:
 
 - `typeof(id) == "string"`, or `typeof(target) == "Instance"` and `target:IsA("Tool")`.
-- A comparison with a value the server has, such as `item.id == id`. One with another value the client sent proves nothing.
+- A comparison with a value the server has, such as `item.id == id`. One with another value the client sent, or with a copy of one, proves nothing.
 - A lookup in a table that is written out in the file and never changed, such as `if not PRICES[id] then return end`, and `table.find(LIST, id)`.
 - A number that is held between two limits: `if id < 1 or id > #LIST then return end`.
 - A call to a function named like one that checks, such as `isValid(id)`, `validateItem(id)` or `checkId(id)`.
@@ -65,7 +65,7 @@ A value passed to a function in the same file is followed into it, up to three f
 
 **Client number reaches a sensitive operation without a bound check · High**
 
-A type check alone still admits negative, fractional, infinite, and NaN values. Check both type and bounds before the value affects a resource. Both ends matter: `if quantity <= 0 then return end` stops negatives, but not `1e300`. NaN fails every comparison, so it passes `quantity < 1 or quantity > 10` and comes out of `math.clamp` unchanged. Derive prices, rewards, and other authoritative values on the server.
+A type check alone still admits negative, fractional, infinite, and NaN values. Check both type and bounds before the value affects a resource. The comparison has to decide what runs: after `if quantity > 100 then warn("too many") end`, the quantity still has no limit. Both ends matter: `if quantity <= 0 then return end` stops negatives, but not `1e300`. NaN fails every comparison, so it passes `quantity < 1 or quantity > 10` and comes out of `math.clamp` unchanged. Derive prices, rewards, and other authoritative values on the server.
 
 ```luau
 if typeof(quantity) ~= "number" then

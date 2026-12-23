@@ -1,6 +1,7 @@
 """What the conditions around a client value say about it: `typeof(id) == "string"`, `if not ok`, `if found`."""
 from __future__ import annotations
 
+import re
 from bisect import bisect_right
 
 from remoteguard.flow import block_end, branches, cached, loops_around, places
@@ -17,6 +18,7 @@ _EQUAL = ("==", "~=")
 _COMPARE = ("<", ">", "<=", ">=")
 _ARITHMETIC = ("+", "-", "*", "/", "//", "%", "^", "..", "#", "not", "==", "~=", "<", ">", "<=", ">=")
 BOUND_FUNCS = ("clamp", "min", "max")
+SIDES = ("above", "below")
 _BEFORE_VALUE = ("(", "=", ",", ";", "and", "or", "not", "if", "elseif", "while", "until", "return")
 # globals that give the server's own values
 _SERVER_NAMES = frozenset({
@@ -25,6 +27,8 @@ _SERVER_NAMES = frozenset({
     "workspace", "Workspace", "game", "script",
 })
 _MAX_DEPTH = 20  # brackets inside brackets in one condition
+_IN_BRACES = re.compile(r"\{([^{}]*)\}")
+_VARIABLE = re.compile(r"(?<![\w.:])[A-Za-z_]\w*")
 
 
 def is_nil(tok: Token | None) -> bool:
@@ -65,13 +69,14 @@ def number_limit(nc: list[Token], k: int) -> str | None:
 
 # whether a value was checked where a local is true, where it is false, and where it isn't nil
 Says = tuple[bool, bool, bool]
+Copies = dict[str, list[tuple[int, int, bool]]]
 
 
 class Proof:
     """What the conditions in nc say about the client value p.
 
-    `kind` is what has to be known about it: its "type", which "instance" it is, its "bound", or that a number
-    has a "floor" or a "ceiling".
+    `kind` is what has to be known about it: its "type", which "instance" it is, that it was compared and is
+    "above" or "below" something, or that a number has a "floor" or a "ceiling".
     """
 
     def __init__(self, nc: list[Token], p: str, kind: str, others: tuple[str, ...] = (),
@@ -82,9 +87,12 @@ class Proof:
         self.falls: set[int] = set()  # a `then` whose condition is only false when p was checked
         self.spans: list[tuple[int, int]] = []  # code that only runs for a checked p, or to turn a bad one away
         self.read: set[int] = set()  # validator calls whose result is followed here
-        self.sent = {p, *others, "..."}
+        self.sent = frozenset({p, *others, "..."})
+        self.copies = cached(nc, ("copies", self.sent), lambda: _copies(nc, self.sent))
         # from here on p is another value
-        self.resets, defaults = _new_values(nc, p, others, size=kind in ("bound", "floor", "ceiling"))
+        self.resets, defaults = _new_values(nc, p, others, size=kind in SIDES + ("floor", "ceiling"))
+        # a call in the middle of an expression, or before a stored result is used, could change p
+        self.set_by_call = cached(nc, ("set in a function", p), lambda: _set_in_a_function(nc, p))
         # a result stored before one of these is about the old value
         self.replaced = loops_around(nc, [*self.resets, *(k for k, known in defaults if not known)])
         # local -> (from, until, what it says, the same with `missing` off)
@@ -126,6 +134,8 @@ class Proof:
     def covers(self, u: int) -> bool:
         """nc[u] is in one of the spans."""
         spend()
+        if self.set_by_call:
+            return False
         n = bisect_right(self.spans, (u, len(self.nc))) - 1
         return n >= 0 and u < self.spans[n][1]
 
@@ -258,10 +268,12 @@ class Proof:
             tok = at(nc, k)
             return tok is not None and tok.kind == "name" and tok.value == p
 
-        if self.kind == "bound":
+        if self.kind in SIDES:
             # `amount > 10` and `price * amount > 10`, not `item.amount > 10`; `amount.amount` is p's own
-            return (named(op - 1) and (not is_op(at(nc, op - 2), ".", ":") or named(op - 3))) or (
-                named(op + 1) and (not is_op(at(nc, op + 2), ".", ":", "(", "[") or named(op + 3)))
+            left = named(op - 1) and (not is_op(at(nc, op - 2), ".", ":") or named(op - 3))
+            right = named(op + 1) and (not is_op(at(nc, op + 2), ".", ":", "(", "[") or named(op + 3))
+            above = (nc[op].value[0] == ">") == left
+            return (left or right) and (above == (self.kind == "above")) == truth
         if self.kind not in ("floor", "ceiling"):
             return False
         for x, alone in ((a, op - a == 1), (op + 1, b - op == 2)):
@@ -307,7 +319,7 @@ class Proof:
     def _sent_too(self, a: int, b: int) -> bool:
         """nc[a:b] is a value the client sent as well: being equal to it proves nothing about p."""
         spend(b - a)
-        return bool(_names_in(self.nc, a, b)[1] & self.sent)
+        return _is_sent(self.nc, a, b, self.sent, self.copies)
 
     # --- results kept in a local ---
 
@@ -324,6 +336,9 @@ class Proof:
     def _read_stored(self, found: dict[str, tuple[int, int, bool]]) -> None:
         """`local ok = typeof(id) == "string"`, read in order so that one may build on another."""
         self.types = []
+        self.known = {}
+        if self.set_by_call:
+            return
         self.known = {name: [(k, self._until(k, until), (True, False, empty), (True, False, empty))]
                       for name, (k, until, empty) in found.items()}
         for name, start, until, a in cached(self.nc, ("stored",), lambda: _stored(self.nc)):
@@ -371,6 +386,72 @@ class Proof:
             elif _is_set(nc, k):
                 del names[tok.value]
         return {name: (k, *declared[name]) for name, k in names.items() if name in declared}
+
+
+def _is_sent(nc: list[Token], a: int, b: int, sent: frozenset[str], copies: Copies) -> bool:
+    """nc[a:b] can be a value the client sent, a field of one, or a text with one in it: `x`, `x.name`, `{x}` in backticks."""
+    names = _names_in(nc, a, b)[1]
+    for tok in nc[a:b]:
+        if tok.kind == "string" and tok.value[0] == "`":
+            names.update(name for part in _IN_BRACES.findall(tok.value) for name in _VARIABLE.findall(part))
+    return any(name in sent or _is_copy(copies, name, a) for name in names)
+
+
+def _is_copy(copies: Copies, name: str, k: int) -> bool:
+    for start, until, copied in reversed(copies.get(name, [])):
+        spend()
+        if start <= k < until:
+            return copied
+    return False
+
+
+def _copies(nc: list[Token], sent: frozenset[str]) -> Copies:
+    """The locals, loop variables and parameters in nc: {name: [(from, until, does it hold what the client sent)]}.
+
+    `local list = mode.items` does, and so does `item` in `for _, item in list do`.
+    """
+    copies: Copies = {}
+    spend(len(nc))
+    for k in range(1, len(nc)):
+        if nc[k].kind == "name" and _is_parameter(nc, k):
+            copies.setdefault(nc[k].value, []).append((k, block_end(nc, k), False))
+        if nc[k].kind != "name" or not is_op(nc[k - 1], "local", "for"):
+            continue
+        names = [k]
+        j = _after_type(nc, k)
+        while is_op(at(nc, j), ",") and at(nc, j + 1) is not None:
+            names.append(j + 1)
+            j = _after_type(nc, j + 1)
+        a = j + 1
+        if is_op(at(nc, j), "in"):
+            if nc[a:] and nc[a].value in ("pairs", "ipairs", "next") and is_op(at(nc, a + 1), "(", ","):
+                a += 2  # `pairs(list)`, `next, list`
+            copied = [_is_sent(nc, a, value_end(nc, a), sent, copies)] * len(names)
+        else:
+            copied = [False] * len(names)
+            for n in range(len(names) if is_op(at(nc, j), "=") and is_op(nc[k - 1], "local") else 0):
+                b = value_end(nc, a)
+                copied[n] = _is_sent(nc, a, b, sent, copies)
+                a = b + 1
+                if not is_op(at(nc, b), ","):
+                    break
+        # a loop's variables last for its body, a local for the rest of its block
+        start = _list_end(nc, j + 1) if is_op(nc[k - 1], "for") else a - 1
+        until = block_end(nc, start if is_op(nc[k - 1], "for") else k)
+        for x, holds in zip(names, copied):
+            copies.setdefault(nc[x].value, []).append((start, until, holds))
+    return copies
+
+
+def _set_in_a_function(nc: list[Token], p: str) -> bool:
+    """A function inside nc gives p another value."""
+    found = places(nc, p)
+    spend(len(found))
+    own = [(k, block_end(nc, k)) for k in found if shadows(nc, k) or _is_parameter(nc, k)]
+    # not where p is a variable of that function itself
+    spend(len(found) * len(own))
+    changed = [k for k in found if _is_set(nc, k) and not any(a <= k < b for a, b in own)]
+    return any(nc[start].value == "function" for starts in loops_around(nc, changed).values() for start in starts)
 
 
 def _joined(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -494,8 +575,8 @@ def value_end(nc: list[Token], a: int) -> int:
                 waiting -= tok.value == "else"
             elif not ended and is_op(tok, "if"):
                 waiting += 1
-            elif ended and not is_op(tok, "and", "or"):
-                return j
+            elif not is_op(tok, "and", "or") if ended else not is_op(tok, "not", "nil", "true", "false"):
+                return j  # the next statement, or `else` after a `return` without a value
         ended = nc[j].kind in ("name", "number", "string") or is_op(nc[j], *VALUE_ENDS, "end")
         j += 1
     return len(nc)
