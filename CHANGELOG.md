@@ -23,6 +23,7 @@ Upgrading: handlers connected with lowercase `:connect` or written as `function 
 - Searching a list for the value is a check: `found` starts as `nil` or `false`, is set only inside `if item.id == id then`, and `if not found then return end` follows.
 - `assert(id, "missing")` on its own only tests that the value exists, so it no longer counts as a use.
 - Findings in test files are reported as low instead of their usual severity, so they no longer fail CI at the default threshold. A test file is one named like `Shop.spec.luau` or `Shop.test.lua`, or one inside a lowercase `test`, `tests`, `spec`, `specs` or `__tests__` folder. Files mapped by a Rojo sourcemap keep their severity.
+- Findings in files that no Rojo project file maps, such as old copies and backups, are low instead of their usual severity. The scanned folder needs a project file at its top, and nothing changes when it isn't clear what the game contains.
 - RG001 follows a type check inside the expression that uses the value: `if type(x) == "number" then x else 0`, `type(x) == "table" and x or {}`, `typeof(x) ~= "string" or x == ""`, over several lines too. Only the part that is skipped when the check fails is covered. A use in the other branch, a check joined with `or`, and code after the expression keep the finding.
 
 ### Changed
