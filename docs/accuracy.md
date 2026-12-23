@@ -45,6 +45,8 @@ False alarm fixed in 0.3.0:
 
 The four high findings left are real: a client can destroy any instance it names, place an explosion anywhere, send a value that breaks a length check, and pass an unchecked payload into item code.
 
+The code after 0.3.0 (not released yet) follows a value into functions and methods in the same file, and reports five. The unchecked payload is now low, because the item code is in another file. Two findings went from low to high: an effect request sent on to every other player unchecked, and a clock calculation that fails when the value isn't a number. Neither is a false alarm, though the second only breaks that one call.
+
 ## On projects it was not tuned on
 
 The eight projects above helped shape the rules, so they flatter the tool. On 2026-12-22 it was also run on two sets of 30 other open-source projects, taken in order from a fixed shuffle of GitHub search results.
@@ -89,7 +91,6 @@ The projects are not named here, because some of these problems are still in gam
 
 These are reported as "low" because the value is passed to another function RemoteGuard cannot follow:
 
-- Values forwarded with `...` to a method that validates them further down.
 - Networking libraries that forward client data to user callbacks (Packet, Replica).
 - A validator in another file (Imperium's lobby join).
 

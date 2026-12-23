@@ -83,8 +83,8 @@ def callee(nc: list[Token], k: int) -> str:
     """Dotted name of the call whose `(` is at k, e.g. `Module.run` or `hum:TakeDamage`."""
     parts: list[str] = []
     j = k - 1
-    while j >= 0 and (nc[j].kind == "name" or is_op(nc[j], ".", ":")):
-        spend()
+    while j >= 0 and (is_op(nc[j], ".", ":") if len(parts) % 2 else nc[j].kind == "name"):
+        spend()  # names and separators take turns: `local a = b` on the line above is not part of the name
         parts.append(nc[j].value)
         j -= 1
     return "".join(reversed(parts))

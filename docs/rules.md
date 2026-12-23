@@ -26,6 +26,12 @@ local options = type(payload) == "table" and payload or {}
 
 Give the result a new name, as above. After `payload = type(payload) == "table" and payload or {}`, RG001 still reports the next use of `payload`.
 
+A value passed to a function in the same file is followed into it, up to three functions deep. That includes a method called on `self` and a function written in a table. The finding is on the line in the handler:
+
+- Checked there before it is used: no finding.
+- Only passed on to a function in another file: low, because the check may be there. The message names that call.
+- Used without a check, or passed to a call that acts on it such as `SetAsync`, `TakeDamage` or `require`: high.
+
 ## RG002
 
 **Client number reaches a sensitive operation without a bound check · High**
