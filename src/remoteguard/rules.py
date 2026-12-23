@@ -483,7 +483,8 @@ def _rg002(ctx: _Ctx, p: str) -> None:
         line, sink, index = min(hits)
         subject = "Client number" if _number_checked(nc, p, index) else "Client value"
         ctx.add("RG002", line, f"{subject} '{p}' reaches {sink} without a range check.",
-                f"Clamp or bounds-check {p} (for example math.clamp) before using it.")
+                f"Add `if not ({p} >= 1 and {p} <= LIMIT) then return end` with your own limits before using it. "
+                "That form also stops NaN, which math.clamp lets through.")
 
 
 # --- RG004 ---------------------------------------------------------------------------

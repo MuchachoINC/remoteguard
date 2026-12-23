@@ -30,7 +30,7 @@ Give the result a new name, as above. After `payload = type(payload) == "table" 
 
 **Client number reaches a sensitive operation without a bound check · High**
 
-A type check alone still admits negative, fractional, infinite, and NaN values. Check both type and bounds before the value affects a resource. Derive prices, rewards, and other authoritative values on the server.
+A type check alone still admits negative, fractional, infinite, and NaN values. Check both type and bounds before the value affects a resource. Both ends matter: `if quantity <= 0 then return end` stops negatives, but not `1e300`. NaN fails every comparison, so it passes `quantity < 1 or quantity > 10` and comes out of `math.clamp` unchanged. Derive prices, rewards, and other authoritative values on the server.
 
 ```luau
 if typeof(quantity) ~= "number" then

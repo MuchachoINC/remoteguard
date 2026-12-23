@@ -18,5 +18,5 @@ src/server/Shop.server.luau:6: RG001 [high] Client-supplied 'amount' is used bef
   Add `if typeof(amount) ~= "expected" then return end` before using it.
 src/server/Shop.server.luau:6: RG002 [high] Client value 'amount' reaches .Value without a range check. (Remotes.Shop)
   preview.Value = amount
-  Clamp or bounds-check amount (for example math.clamp) before using it.
+  Add `if not (amount >= 1 and amount <= LIMIT) then return end` with your own limits before using it. That form also stops NaN, which math.clamp lets through.
 7 findings in 4 remote handlers across 4 scanned files.

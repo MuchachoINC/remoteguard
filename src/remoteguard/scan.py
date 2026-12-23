@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import os
+import re
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Iterator
@@ -17,6 +18,9 @@ from remoteguard.tokenizer import Token, tokenize_with_warnings
 
 
 _SKIP_DIRS = {".git", "node_modules", "packages", "devpackages", "_index"}
+# Test files by the usual names: Shop.spec.luau, Shop.test.lua, and lowercase test folders. A
+# folder called "Tests" is more likely part of a game copied out of Studio.
+_TEST_PATH = re.compile(r"(?:^|/)(?:__tests__|tests?|specs?)/|\.(?:spec|test)(?:\.server|\.client)?\.luau?$")
 _SIZE_LIMIT = 5_000_000
 _MAX_FILE_ANALYSIS_WORK = 4_000_000
 
@@ -152,7 +156,9 @@ def scan_path(root: Path, config: Config, *, mapped: dict[str, str | None] | Non
         try:
             with analysis_budget(_MAX_FILE_ANALYSIS_WORK):
                 if bindings:
-                    _analyze_source(result, config, relative, source_lines, tokens, warnings)
+                    # A sourcemap lists what the built game contains, so nothing mapped is only a test.
+                    in_test = mapped is None and _TEST_PATH.search(relative) is not None
+                    _analyze_source(result, config, relative, source_lines, tokens, warnings, in_test)
         except AnalysisLimit:
             warnings.append("skipped remaining handlers because the file exceeds the analysis budget")
         result.warnings.extend(f"{relative}: {warning}" for warning in warnings)
@@ -163,7 +169,7 @@ def scan_path(root: Path, config: Config, *, mapped: dict[str, str | None] | Non
 
 
 def _analyze_source(result: ScanResult, config: Config, relative: str, source_lines: list[str],
-                    tokens: list[Token], warnings: list[str]) -> None:
+                    tokens: list[Token], warnings: list[str], in_test: bool) -> None:
     spend(len(tokens))
     handlers = find_handlers(tokens, relative, warnings=warnings)
     if not handlers:
@@ -182,6 +188,8 @@ def _analyze_source(result: ScanResult, config: Config, relative: str, source_li
                 finding, source_lines, binding_line=handler.line, directives=directives
             ):
                 continue
+            if in_test and finding.severity != "low":
+                finding = replace(finding, severity="low", message=f"{finding.message} Low because this is a test file.")
             key = (finding.rule, finding.path, finding.line, finding.remote, finding.message)
             if key not in seen:
                 seen.add(key)

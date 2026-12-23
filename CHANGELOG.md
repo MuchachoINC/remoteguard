@@ -2,13 +2,21 @@
 
 ## Unreleased
 
+Upgrading: handlers connected with lowercase `:connect` are checked for the first time, so older games can get new findings.
+
 ### Findings that were missed
 
+- Handlers connected with the old lowercase spelling, `remote.OnServerEvent:connect(...)`, are checked like `:Connect`. Roblox still runs them.
 - An `if` expression directly inside another, such as `local n = if a then 1 else if b then 2 else 3`, is read as part of the value. Before, the inner `if` was taken for a statement, so the handler seemed to end too late and a check could seem to cover code it doesn't.
 
 ### False alarms removed
 
+- Findings in test files are reported as low instead of their usual severity, so they no longer fail CI at the default threshold. A test file is one named like `Shop.spec.luau` or `Shop.test.lua`, or one inside a lowercase `test`, `tests`, `spec`, `specs` or `__tests__` folder. Files mapped by a Rojo sourcemap keep their severity.
 - RG001 follows a type check inside the expression that uses the value: `if type(x) == "number" then x else 0`, `type(x) == "table" and x or {}`, `typeof(x) ~= "string" or x == ""`, over several lines too. Only the part that is skipped when the check fails is covered. A use in the other branch, a check joined with `or`, and code after the expression keep the finding.
+
+### Changed
+
+- The RG002 hint suggests `if not (amount >= 1 and amount <= LIMIT) then return end`. That form also stops NaN, which `math.clamp` lets through.
 
 ## 0.3.0 (2026-12-22)
 

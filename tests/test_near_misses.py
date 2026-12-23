@@ -92,6 +92,7 @@ NEAR_RG002 = [
     'if typeof(id) ~= "number" then return end' + PAY + '\nid = math.clamp(id, 1, 5)',
 ]
 REAL_RG002 = [
+    IS_NUMBER + 'if not (id >= 1 and id <= 100) then return end' + PAY,  # the form the hint suggests
     'if typeof(id) ~= "number" or id < 1 or id > 5 then return end' + PAY,
     'if typeof(id) ~= "number" or 1 > id or 5 < id then return end' + PAY,
     'if typeof(id) ~= "number" then return end\nif id > 5 then id = 5 end' + PAY,

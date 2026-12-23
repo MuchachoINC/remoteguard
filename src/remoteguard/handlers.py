@@ -11,6 +11,8 @@ from typing import Iterator
 from remoteguard.tokenizer import Token
 
 _CONNECT_METHODS = frozenset({"Connect", "Once", "ConnectParallel"})
+# `connect` is the old spelling. Roblox events still accept it; Knit's signals never had it.
+_EVENT_METHODS = _CONNECT_METHODS | {"connect"}
 _MAX_HANDLER_NESTING = 500
 _OPENERS = frozenset({"function", "if", "do", "repeat"})
 # After these an `if` starts an expression (`x = if a then b else c`), not a block.
@@ -827,7 +829,7 @@ def find_handlers(
         elif i < 2 or not _is(nc[i - 1], "."):
             continue
         elif tok.value == "OnServerEvent":
-            if not (i + 3 < len(nc) and _is(nc[i + 1], ":") and nc[i + 2].value in _CONNECT_METHODS
+            if not (i + 3 < len(nc) and _is(nc[i + 1], ":") and nc[i + 2].value in _EVENT_METHODS
                     and _is(nc[i + 3], "(")):
                 continue
             if i == knit_signal:
