@@ -8,10 +8,10 @@ from __future__ import annotations
 
 from bisect import bisect_right
 
-from remoteguard.guards import _in_target_list, _table, _typeof_calls
+from remoteguard.flow import table
 from remoteguard.handlers import _closes_generic, spend
 from remoteguard.tokenizer import Token
-from remoteguard.tokutil import at, is_op, stmt_if
+from remoteguard.tokutil import at, in_target_list, is_op, stmt_if
 
 _ASSIGN = ("=", "+=", "-=", "*=", "/=", "//=", "%=", "^=", "..=")
 # What can stand right before a whole expression.
@@ -23,14 +23,27 @@ _VALUE_ENDS = (")", "]", "}", "...", "?", "nil", "true", "false", "end")
 
 def inline_checked(nc: list[Token], p: str, u: int) -> bool:
     """The expression that reads p at nc[u] only gets there after checking typeof(p) itself."""
-    table = _table(nc)
+    facts = table(nc)
     key = ("inline", p)
-    if key not in table:
+    if key not in facts:
         skip = p == "..." or _set_in_a_function(nc, p)
-        table[key] = ([], []) if skip else _merged(_spans(nc, p))
-    starts, ends = table[key]
+        facts[key] = ([], []) if skip else _merged(_spans(nc, p))
+    starts, ends = facts[key]
     k = bisect_right(starts, u) - 1
     return k >= 0 and u < ends[k]
+
+
+def _typeof_calls(nc: list[Token], p: str) -> list[int]:
+    facts = table(nc)
+    key = ("typeof", p)
+    if key not in facts:
+        spend(len(nc))
+        facts[key] = [
+            x for x in range(len(nc))
+            if nc[x].value in ("typeof", "type") and nc[x].kind == "name" and is_op(at(nc, x + 1), "(")
+            and at(nc, x + 2) is not None and nc[x + 2].value == p and is_op(at(nc, x + 3), ")")
+        ]
+    return facts[key]
 
 
 def _set_in_a_function(nc: list[Token], p: str) -> bool:
@@ -38,7 +51,7 @@ def _set_in_a_function(nc: list[Token], p: str) -> bool:
     spend(len(nc))
     first = next((k for k, tok in enumerate(nc) if is_op(tok, "function")), len(nc))
     return any(nc[k].value == p and nc[k].kind == "name" and not is_op(nc[k - 1], ".", ":")
-               and (is_op(at(nc, k + 1), *_ASSIGN) or _in_target_list(nc, k + 1))
+               and (is_op(at(nc, k + 1), *_ASSIGN) or in_target_list(nc, k + 1))
                for k in range(first + 1, len(nc)))
 
 

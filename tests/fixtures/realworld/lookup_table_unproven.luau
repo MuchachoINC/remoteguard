@@ -1,4 +1,4 @@
--- expect: RG001@24:high RG001@32:high RG001@40:high RG001@48:high RG001@56:high RG001@64:high RG001@72:high RG001@81:high RG001@89:high RG001@99:high RG001@108:high RG001@116:high RG001@126:high RG001@134:high RG001@142:high RG001@153:high
+-- expect: RG001@24:high RG001@32:high RG001@40:high RG001@48:high RG001@56:high RG001@64:high RG001@72:high RG001@80:high RG001@88:high RG001@98:high RG001@106:high RG001@114:high RG001@125:high
 -- Lookups that do not prove the value is one of a fixed table's string keys keep RG001.
 local ITEMS = { Speed = { cost = 10 }, Jump = { cost = 20 } }
 local OPEN = { Speed = true }
@@ -72,39 +72,11 @@ EmptyRemote.OnServerInvoke = function(player, itemId)
 	return player:GetAttribute(itemId .. "Purchases")
 end
 
-LateCheckRemote.OnServerInvoke = function(player, itemId)
-	local item = ITEMS[itemId]
-	print("looking up", item)
-	if not item then
-		return false
-	end
-	return player:GetAttribute(itemId .. "Purchases")
-end
-
 NoExitRemote.OnServerInvoke = function(player, itemId)
 	local item = ITEMS[itemId]
 	if not item then
 		warn("unknown item")
 	end
-	return player:GetAttribute(itemId .. "Purchases")
-end
-
-ElseRemote.OnServerInvoke = function(player, itemId)
-	local item = ITEMS[itemId]
-	if not item then
-		return false
-	else
-		print(item)
-	end
-	return player:GetAttribute(itemId .. "Purchases")
-end
-
-ReassignedRemote.OnServerInvoke = function(player, itemId)
-	local item = ITEMS[itemId]
-	if not item then
-		return false
-	end
-	itemId = player.Name
 	return player:GetAttribute(itemId .. "Purchases")
 end
 

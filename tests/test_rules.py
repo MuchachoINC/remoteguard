@@ -473,7 +473,7 @@ def test_inverted_early_exit_is_not_a_guard():
     ok = src.replace("== 'number'", "~= 'number'")
     assert run(ok) == []
     assert run(src.replace("typeof(v) == 'number'", "not (typeof(v) == 'number')")) == []
-    assert run(src.replace("== 'number'", "== 'nil'")) == []
+    assert [f.rule for f in run(src.replace("== 'number'", "== 'nil'"))] == ["RG001"]
 
 
 def _ready_handler(body: str) -> str:
@@ -495,8 +495,9 @@ def test_last_operand_of_an_if_condition_is_only_tested(body):
 
 @pytest.mark.parametrize("body, names", [
     ("  if ready and enabled then x.Value = enabled end", {"enabled"}),
-    ("  for i = 1, ready and enabled do end", {"ready", "enabled"}),
-    ("  local v = ready and enabled", {"ready", "enabled"}),
+    ("  for i = 1, enabled do end", {"enabled"}),
+    ("  local v = ready and enabled", {"enabled"}),
+    ("  local v = ready or enabled", {"ready", "enabled"}),
 ])
 def test_values_used_beyond_an_if_test_still_flag(body, names):
     found = {f.message.split("'")[1] for f in run(_ready_handler(body)) if f.rule == "RG001"}

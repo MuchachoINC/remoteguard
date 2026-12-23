@@ -17,6 +17,18 @@ end
 local item = catalog[itemId]
 ```
 
+These count as a check:
+
+- `typeof(id) == "string"`, or `typeof(target) == "Instance"` and `target:IsA("Tool")`.
+- A comparison with a value the server has, such as `item.id == id`. One with another value the client sent proves nothing.
+- A lookup in a table that is written out in the file and never changed, such as `if not PRICES[id] then return end`, and `table.find(LIST, id)`.
+- A number that is held between two limits: `if id < 1 or id > #LIST then return end`.
+- A call to a function named like one that checks, such as `isValid(id)`, `validateItem(id)` or `checkId(id)`.
+
+Conditions are read with their `and`, `or`, `not` and `elseif`, so `if mode == "buy" and typeof(id) ~= "string" then return end` is not a check: it lets everything through in another mode. The result can be kept in a local and tested later, as in `local ok = isValid(id)` and `if not ok then return end`.
+
+The branch for a bad value has to stop the handler with `return`, `error()`, `continue` or `break`, or replace the value: `if typeof(id) ~= "string" then id = "none" end`. After `player:Kick()` alone, the code below still runs. When a checked value is replaced by another one the client sent, it needs a new check.
+
 A check inside the expression that uses the value counts too, for the part of the expression that needs it:
 
 ```luau
@@ -25,6 +37,23 @@ local options = type(payload) == "table" and payload or {}
 ```
 
 Give the result a new name, as above. After `payload = type(payload) == "table" and payload or {}`, RG001 still reports the next use of `payload`.
+
+A check covers the code that runs after it: the rest of its block and the blocks inside that. After an `if`, it still counts only when every branch that goes on made one. A check inside `if action == "buy" then` does not cover the `elseif`, and one inside a loop or `task.spawn` does not cover the code below it.
+
+Searching a list counts as a check once a missing result is turned away:
+
+```luau
+local found = nil
+for _, pet in ipairs(PETS) do
+    if pet.id == petId then
+        found = pet
+        break
+    end
+end
+if not found then return end
+```
+
+`found` has to start as `nil` or `false` and be set nowhere else.
 
 A value passed to a function in the same file is followed into it, up to three functions deep. That includes a method called on `self` and a function written in a table. The finding is on the line in the handler:
 

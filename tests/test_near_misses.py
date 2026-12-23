@@ -61,10 +61,8 @@ NEAR_RG001 = [
     'local item = ITEMS[id]\nif item ~= nil then return end' + GIVE,
     'local item = ITEMS[id]\nif item == other then return end' + GIVE,
     'local item = ITEMS["id"]\nif not item then return end' + GIVE,
-    'local item = ITEMS[id].cost\nif not item then return end' + GIVE,
     'item = ITEMS[id]\nif not item then return end' + GIVE,
     'local item = ITEMS[id]\nif not item and other then return end' + GIVE,
-    'local item = ITEMS[id]\nif not item then return else print(1) end' + GIVE,
     'local item = ITEMS[id]\nwhile not item do return end' + GIVE,
 ]
 REAL_RG001 = [
@@ -77,6 +75,8 @@ REAL_RG001 = [
     'local item = ITEMS[id]\nif not item then return end' + GIVE,
     'local item = ITEMS[id]\nif item == nil then return end' + GIVE,
     'local item = ITEMS[id]\nif nil == item then return end' + GIVE,
+    'local item = ITEMS[id].cost\nif not item then return end' + GIVE,
+    'local item = ITEMS[id]\nif not item then return else print(1) end' + GIVE,
     'if not t.number(id) then return end' + GIVE,
     'id = tonumber(id)' + GIVE,
     'id = if other then tostring(id) else ""' + GIVE,

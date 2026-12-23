@@ -45,7 +45,7 @@ False alarm fixed in 0.3.0:
 
 The four high findings left are real: a client can destroy any instance it names, place an explosion anywhere, send a value that breaks a length check, and pass an unchecked payload into item code.
 
-The code after 0.3.0 (not released yet) follows a value into functions and methods in the same file, and reports five. The unchecked payload is now low, because the item code is in another file. Two findings went from low to high: an effect request sent on to every other player unchecked, and a clock calculation that fails when the value isn't a number. Neither is a false alarm, though the second only breaks that one call.
+The code after 0.3.0 (not released yet) follows a value into functions and methods in the same file, and reads whole conditions. It reports six. The unchecked payload is now low, because the item code is in another file. Two findings went from low to high: an effect request sent on to every other player unchecked, and a clock calculation that fails when the value isn't a number. Neither is a false alarm, though the second only breaks that one call. The sixth is a false alarm: Imperium checks a lobby setting as a number or against a list, depending on the setting, and RemoteGuard can't tell that every setting is one of the two kinds.
 
 ## On projects it was not tuned on
 

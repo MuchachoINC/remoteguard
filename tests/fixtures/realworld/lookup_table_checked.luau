@@ -18,3 +18,31 @@ SellRemote.OnServerInvoke = function(player, itemId)
 	end
 	return player:GetAttribute(itemId .. "Sold"), item.cost
 end
+
+LateCheckRemote.OnServerInvoke = function(player, itemId)
+	local item = ITEMS[itemId]
+	print("looking up", item)
+	if not item then
+		return false
+	end
+	return player:GetAttribute(itemId .. "Purchases")
+end
+
+ElseRemote.OnServerInvoke = function(player, itemId)
+	local item = ITEMS[itemId]
+	if not item then
+		return false
+	else
+		print(item)
+	end
+	return player:GetAttribute(itemId .. "Purchases")
+end
+
+ReassignedRemote.OnServerInvoke = function(player, itemId)
+	local item = ITEMS[itemId]
+	if not item then
+		return false
+	end
+	itemId = player.Name
+	return player:GetAttribute(itemId .. "Purchases")
+end

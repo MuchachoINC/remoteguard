@@ -266,19 +266,13 @@ def test_many_checked_attribute_reads_stay_within_the_work_limit():
 
 
 
-def test_assignment_check_reads_a_long_line_once():
-    from remoteguard.guards import _assigned_after
-    from remoteguard.tokenizer import tokenize
-    import time
-
-    nc = [t for t in tokenize("print(p); " * 5_000 + "\nx = 1\n") if t.kind != "comment"]
-    start = time.perf_counter()
-    assert not _assigned_after(nc, "p", 0)
-    assert time.perf_counter() - start < 5
-    same_line = [t for t in tokenize("print(p); p = 2\n") if t.kind != "comment"]
-    assert _assigned_after(same_line, "p", 0)
-    field = [t for t in tokenize("print(t.p)\nt.p = 2\n") if t.kind != "comment"]
-    assert not _assigned_after(field, "p", 0)
+def test_a_long_line_of_uses_and_assignments_stays_within_the_work_limit(tmp_path):
+    path = tmp_path / "long.luau"
+    path.write_text("R.OnServerEvent:Connect(function(player, id)\n" + "print(id); id = other; " * 3_000
+                    + '\nif typeof(id) ~= "string" then return end\nnames[1] = id\nend)\n', encoding="utf-8")
+    result = scan_path(path, load_config(tmp_path))
+    assert not result.warnings
+    assert "RG001" not in {f.rule for f in result.findings}
 
 
 def test_long_parent_fallbacks_stay_within_the_work_limit():

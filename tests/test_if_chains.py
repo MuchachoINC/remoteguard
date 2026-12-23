@@ -1,8 +1,4 @@
-"""Exact if-chain shapes where the guard answer changed in 0.3.0.
-
-Only chains made of single plain checks (`typeof(v) == "T"`, `typeof(v) ~= "T"`, `not v`,
-`v == nil`) are affected; every other shape keeps the earlier answer.
-"""
+"""Chains of `if`, `elseif` and `else` around one value, and what still counts after them."""
 
 from __future__ import annotations
 
@@ -103,16 +99,6 @@ REPORTED = {
             return v + 1
         end
         """,
-    "reassigned_after_chain": """\
-        r.OnServerInvoke = function(player, v)
-            if typeof(v) == "number" then
-                v = player:GetAttribute("Override")
-            else
-                return
-            end
-            return v + 1
-        end
-        """,
     "conditional_error_on_next_line": """\
         r.OnServerInvoke = function(player, v)
             if typeof(v) == "number" then
@@ -162,6 +148,45 @@ REPORTED = {
             return v + 1
         end
         """,
+    "deferred_use_before_reassign": """\
+        r.OnServerInvoke = function(player, v, w)
+            if typeof(v) == "number" then
+                print("ok")
+            else
+                return
+            end
+            task.defer(function()
+                save(v + 1)
+            end)
+            v = w
+        end
+        """,
+    "same_line_multi_target": """\
+        r.OnServerInvoke = function(player, v, w)
+            if typeof(v) == "number" then
+                print("ok")
+            else
+                return
+            end
+            local label = "" label, v = "Selected", w
+            return v + 1
+        end
+        """,
+}
+
+
+CLEAN = {
+    # After the check v gets a value of the server's own, so it is no longer the client's.
+    "reassigned_after_chain": """\
+        r.OnServerInvoke = function(player, v)
+            if typeof(v) == "number" then
+                v = player:GetAttribute("Override")
+            else
+                return
+            end
+            return v + 1
+        end
+        """,
     "indexed_target_reassign": """\
         r.OnServerInvoke = function(player, v, w)
             if typeof(v) == "number" then
@@ -190,34 +215,6 @@ REPORTED = {
             return total
         end
         """,
-    "deferred_use_before_reassign": """\
-        r.OnServerInvoke = function(player, v, w)
-            if typeof(v) == "number" then
-                print("ok")
-            else
-                return
-            end
-            task.defer(function()
-                print(v + 1)
-            end)
-            v = w
-        end
-        """,
-    "same_line_multi_target": """\
-        r.OnServerInvoke = function(player, v, w)
-            if typeof(v) == "number" then
-                print("ok")
-            else
-                return
-            end
-            local label = "" label, v = "Selected", w
-            return v + 1
-        end
-        """,
-}
-
-
-CLEAN = {
     "nil_then_type_reject": """\
         r.OnServerInvoke = function(player, v)
             if not v then
@@ -321,7 +318,7 @@ CLEAN = {
                 return 1
             else
                 local label = script.Name
-                warn(v + 1)
+                warn("bad " .. v)
                 return 2
             end
         end
