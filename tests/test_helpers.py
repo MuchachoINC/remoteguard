@@ -89,13 +89,14 @@ def test_many_calls_between_helpers_stay_within_the_budget(tmp_path):
     ("first, ...) data.item = first", "high"),
     ("first, ...) data.item = ...", "high"),
     ("first, second) Mod.run(second)", "low"),
-    (") data.item = 1", "high"),
+    (") data.item = 1", None),
 ])
 def test_varargs_fill_every_parameter_left(save, expected, tmp_path):
     helpers = f"local function save({save} end\nlocal function relay(...) save(...) end"
     target = tmp_path / "Shop.server.luau"
     target.write_text(f"{helpers}\nremote.OnServerInvoke = function(player, ...)\nrelay(...)\nend\n", encoding="utf-8")
-    assert {f.severity for f in scan_path(target, load_config(tmp_path)).findings if f.rule == "RG001"} == {expected}
+    found = {f.severity for f in scan_path(target, load_config(tmp_path)).findings if f.rule == "RG001"}
+    assert found == ({expected} if expected else set())
 
 
 def test_an_argument_can_land_in_the_varargs(tmp_path):
@@ -193,3 +194,56 @@ def test_a_file_with_one_name_a_thousand_times_is_read_to_the_end(tmp_path):
         result = scan_path(target, load_config(tmp_path))
         assert result.handlers == 1000 and not result.warnings
         assert sum(f.rule == "RG001" and f.severity == "high" for f in result.findings) == high
+
+
+def test_self_in_a_plain_function_can_be_another_object(tmp_path):
+    helpers = f"function Shop:save(v) {GUARD} data.item = v end\nlocal function go(self, v) self:save(v) end"
+    assert severity(tmp_path, helpers, "go(Other, id)") == "low"
+    assert severity(tmp_path, helpers, "local function run(self) self:save(id) end\nrun(Other)") == "low"
+    assert severity(tmp_path, helpers, "self:save(id)") is None
+    assert severity(tmp_path, f"{helpers}\nfunction Shop.go(self, v) self:save(v) end", "Shop:go(id)") is None
+
+
+@pytest.mark.parametrize("handler", ["use(id)\nlocal use = Lib.use", "do local use = Lib.use end\nuse(id)", "local use = Lib.use\nuse(id)"])
+def test_a_local_with_the_name_of_a_function_never_hides_a_raw_use(handler, tmp_path):
+    assert severity(tmp_path, "local function use(v) v:Destroy() end", handler) == "high"
+
+
+@pytest.mark.parametrize("call, save, expected", [
+    ("save(..., 1)", "first, second) data.item = second", None),
+    ("save(..., 1)", "first, second) data.item = first", "high"),
+    ("save(1, ...)", "first, second) data.item = first", None),
+    ("save(1, ...)", "first, second) data.item = second", "high"),
+    ("relay(player, ...)", "sender, ...) data.item = ...", "high"),
+    ("pass(player, ...)", "sender, first) data.item = sender", None),
+    ("pass(player, ...)", "sender, first) data.item = first", "high"),
+    ("Shop.buy(...)", "v) data.item = 1", "high"),
+    ("pass(player, ...)", f"sender, v) assert(sender) {GUARD} data.item = v", None),
+])
+def test_varargs_fill_only_the_parameters_they_reach(call, save, expected, tmp_path):
+    target = tmp_path / "Shop.server.luau"
+    target.write_text(f"local function save({save} end\nlocal function relay(sender, ...) save(sender, ...) end\n"
+                      "local function pass(...) save(...) end\nfunction Shop:buy(v) end\n"
+                      f"remote.OnServerInvoke = function(player, ...)\n{call}\nend\n", encoding="utf-8")
+    found = {f.severity for f in scan_path(target, load_config(tmp_path)).findings if f.rule == "RG001"}
+    assert found == ({expected} if expected else set())
+
+
+def test_functions_in_a_typed_table_are_read(tmp_path):
+    for kind in ("{ [string]: (any) -> () }", "Types.Map<string>", "Ops?", "typeof(Base)", "{\n put: any,\n}"):
+        assert severity(tmp_path, f"local Ops: {kind} = {{ put = function(v) data.item = v end }}", "Ops.put(id)") == "high"
+    other = "local Ops: { x: number }\nlist[1] = { put = function(v) data.item = v end }"
+    assert severity(tmp_path, other, "Ops.put(id)") == "low"
+
+
+def test_a_tween_made_on_the_service_directly_stays_high(tmp_path):
+    call = 'game:GetService("TweenService"):Create(v, info, goal):Play()'
+    assert severity(tmp_path, f"local function run(v) {call} end", "run(id)") == "high"
+    assert severity(tmp_path, "local function run(v) shops():Create(v) end", "run(id)") == "low"
+
+
+def test_asserting_that_a_value_exists_is_not_a_use(tmp_path):
+    assert severity(tmp_path, "", 'assert(id, "missing")\nassert(id)') is None
+    assert severity(tmp_path, "", "data.item = assert(id)") == "low"
+    helper = "local function save(v) assert(v) data.item = v end"
+    assert severity(tmp_path, helper, "save(id)") == "high"
