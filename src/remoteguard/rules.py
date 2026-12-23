@@ -5,7 +5,8 @@ import re
 from functools import lru_cache
 from dataclasses import dataclass
 
-from remoteguard.guards import check, fixed_tables_for_file, inline_bound, lookup_guarded
+from remoteguard.guards import check, fixed_tables_for_file, inline_bound
+from remoteguard.proofs import INSTANCE_TESTS, number_limit
 from remoteguard.handlers import Handler, _parse_function, match_block_end, spend
 from remoteguard.inline import inline_checked
 from remoteguard.tokenizer import Token, tokenize
@@ -25,7 +26,7 @@ _PLAYER_NAMES = frozenset({"player", "plr", "p", "sender", "client", "caller", "
 _PLAYER_WORDS = ("player", "plr", "plyr")
 _BENIGN_CALLS = frozenset({"print", "warn", "tostring", "tonumber", "type", "typeof", "FindFirstChild",
                            "WaitForChild", "FindFirstChildOfClass", "FireClient", "FireAllClients",
-                           "select"})
+                           "select", "error"})
 _BENIGN_PREFIXES = ("math.", "string.")
 _INSTANCE_MEMBERS = frozenset({
     "Parent", "Character", "Humanoid", "Position", "CFrame", "Size", "Anchored", "CanCollide",
@@ -156,6 +157,10 @@ def _add_function(funcs: dict, name: str, helper: tuple) -> None:
     known.append(helper if len(known) < _MAX_SAME_NAME else ((), (), colon))
 
 
+def _others(params: tuple[str, ...], p: str) -> tuple[str, ...]:
+    return tuple(x for x in params if x != p and x != "self" and x.lower() not in _PLAYER_NAMES)
+
+
 class _Ctx:
     def __init__(self, handler: Handler, source_lines: list[str], local_functions: dict | None,
                  tag_services: frozenset[str] | None = None, fixed_tables: frozenset[str] | None = None) -> None:
@@ -167,6 +172,10 @@ class _Ctx:
         self.tag_services = tag_services
         self.fixed_tables = fixed_tables
         self.verdicts: dict[tuple, tuple[int, str]] = {}  # (helpers entered, helper, parameter) -> verdict
+
+    def others(self, p: str) -> tuple[str, ...]:
+        """The other values the client sends to this handler."""
+        return _others(self.h.params[1:], p)
 
     def add(self, rule: str, line: int, message: str, hint: str, severity: str | None = None) -> None:
         text = self.lines[line - 1].strip() if 0 < line <= len(self.lines) else ""
@@ -193,12 +202,30 @@ def _benign(nc: list[Token], u: int) -> bool:
         return True
     if is_op(prev, "if", "elseif", "while") and is_op(nxt, "then", "do", "and", "or"):
         return True  # `if block then` only tests the value; `ready and amount or 1` passes it on
+    if is_op(prev, "(", "=", "and", "or", "return") and is_op(nxt, "and"):
+        return True  # `(id and T[id])` goes on with the next part, or with nil
     if is_op(prev, "and", "or") and is_op(nxt, "then"):
         return True  # the last operand of an `if`/`elseif` condition is only tested too
+    if number_limit(nc, u) or (is_op(nxt, ":") and at(nc, u + 2) is not None and nc[u + 2].value in INSTANCE_TESTS):
+        return True  # `id < 1`, `id:IsA("Tool")`: a test, and an error for a value of the wrong type
     name = _call_of(nc, u)
     if name == "assert" and is_op(prev, "(") and stmt_start(nc, u - 2):
         return True  # `assert(id, "missing")` on its own only tests the value
-    return bool(name) and (last_segment(name) in _BENIGN_CALLS or name.startswith(_BENIGN_PREFIXES))
+    if name == "table.find" and is_op(prev, ","):
+        return True  # what is searched for, not the table that is searched
+    return _logged(nc, u) or (
+        bool(name) and (last_segment(name) in _BENIGN_CALLS or name.startswith(_BENIGN_PREFIXES)))
+
+
+def _logged(nc: list[Token], u: int) -> bool:
+    """nc[u] is only put in the text of a plain `warn(...)` or `error(...)`: `error("bad " .. id)`."""
+    if not (is_op(at(nc, u - 1), "..", "or") or is_op(at(nc, u + 1), "..", "or")):
+        return False
+    for k in enclosing_parens(nc, u):
+        name = callee(nc, k)
+        if name:
+            return name in ("warn", "error")
+    return False
 
 
 # --- RG003 / RG001 -------------------------------------------------------------------
@@ -282,7 +309,7 @@ def _rg003(ctx: _Ctx, p: str) -> bool:
         read = nxt.value if is_op(at(nc, u + 1), ":") and nxt is not None and nxt.value in _INSTANCE_READS else None
         read = read or _service_tag_read(ctx, u)
         parent = _new_instance_parent(nc, u)
-        if not (member or read or parent) or (weak and not member) or check(nc, p, u, "instance"):
+        if not (member or read or parent) or (weak and not member) or check(nc, p, u, "instance", ctx.others(p)):
             continue
         if member:
             ctx.add("RG003", nc[u].line, f"Client-supplied '{p}' is used as an Instance without an ownership or class check.",
@@ -443,10 +470,10 @@ def _redeclared(nc: list[Token]) -> frozenset[str]:
     return names
 
 
-def _unguarded(ctx: _Ctx, nc: list[Token], p: str) -> list[int]:
+def _unguarded(ctx: _Ctx, nc: list[Token], p: str, others: tuple[str, ...]) -> list[int]:
     return [u for u in uses(nc, p)
             if (not _benign(nc, u) or (_call_of(nc, u) or "").replace(":", ".") in ctx.locals)
-            and not check(nc, p, u, "type") and not inline_checked(nc, p, u)]
+            and not check(nc, p, u, "type", others, _fixed_tables(ctx)) and not inline_checked(nc, p, u)]
 
 
 _SAFE, _UNSEEN, _BAD = 0, 1, 2
@@ -474,8 +501,6 @@ def _verdict(ctx: _Ctx, nc: list[Token], p: str, u: int, entered: tuple = (),
 
     When p is `...`, its first `skip` values are not the client's.
     """
-    if lookup_guarded(nc, p, u, _fixed_tables(ctx)):
-        return _SAFE, ""
     name = _call_of(nc, u)
     if not name:
         return _BAD, ""
@@ -531,12 +556,12 @@ def _helper_verdict(ctx: _Ctx, helper: tuple, entered: tuple) -> tuple[int, str]
     # `self` in a method is the object it belongs to; in a plain function it can be anything.
     names = tuple(x for x in params if x != "self") if "." in name or ":" in name else params
     spend(len(body) * len(filled))
-    return _worst(_verdict(ctx, body, p, u, entered, names, skip) for p in filled for u in _unguarded(ctx, body, p))
+    return _worst(_verdict(ctx, body, p, u, entered, names, skip) for p in filled for u in _unguarded(ctx, body, p, _others(params, p)))
 
 
 def _rg001(ctx: _Ctx, p: str) -> None:
     nc = ctx.nc
-    found = [(u, v, outside) for u in _unguarded(ctx, nc, p)
+    found = [(u, v, outside) for u in _unguarded(ctx, nc, p, ctx.others(p))
              for v, outside in (_verdict(ctx, nc, p, u),) if v != _SAFE]
     if not found:
         return
@@ -633,13 +658,13 @@ def _rg002(ctx: _Ctx, p: str) -> None:
     names = [(p, 0)]
     for u in uses(nc, p):
         alias = _alias(nc, u)
-        if alias and not check(nc, p, u, "bound"):
+        if alias and not check(nc, p, u, "bound", ctx.others(p)):
             names.append((alias[0], alias[1] + 1))
     hits = []
     for name, start in names:
         for u in uses(nc, name, start):
             sink = _sink(nc, u)
-            if sink and not inline_bound(nc, u) and not check(nc, name, u, "bound"):
+            if sink and not inline_bound(nc, u) and not check(nc, name, u, "bound", ctx.others(p)):
                 hits.append((nc[u].line, sink, u))
                 break
     if hits:

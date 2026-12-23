@@ -5,6 +5,9 @@ from remoteguard.handlers import is_expr_if, spend
 from remoteguard.tokenizer import Token
 
 _ASSIGN = frozenset({"=", "+=", "-=", "*=", "/=", "..="})
+ASSIGN_OPS = ("=", "+=", "-=", "*=", "/=", "..=", "%=", "^=", "//=")
+VALUE_ENDS = ("...", "nil", "true", "false", ")", "]", "}")
+_OPERATOR_KW = ("and", "or", "not", "in", "return")
 
 
 def strip(body: list[Token]) -> list[Token]:
@@ -31,6 +34,20 @@ def close_paren(nc: list[Token], k: int) -> int:
             if depth == 0:
                 return i
     return len(nc) - 1
+
+
+def close_square(nc: list[Token], k: int) -> int | None:
+    """Index of the `]` matching the `[` at k, or None when it never closes."""
+    depth = 0
+    for j in range(k, len(nc)):
+        spend()
+        if is_op(nc[j], "(", "[", "{"):
+            depth += 1
+        elif is_op(nc[j], ")", "]", "}"):
+            depth -= 1
+            if depth == 0:
+                return j if is_op(nc[j], "]") else None
+    return None
 
 
 _PARENT_CACHE: list[tuple[list[Token], list[int]]] = []  # a few recent token lists
@@ -139,3 +156,40 @@ def stmt_start(nc: list[Token], k: int) -> bool:
         or prev.line < nc[k].line
         or is_op(prev, ";", "then", "do", "else", "end")
     )
+
+
+def statement_here(nc: list[Token], x: int) -> bool:
+    """nc[x] is a name or keyword that starts a statement: it follows a block keyword, `;` or a finished value."""
+    prev = at(nc, x - 1)
+    if prev is None or is_op(prev, *VALUE_ENDS) or prev.kind in ("name", "number", "string"):
+        return True
+    return stmt_start(nc, x) and prev.kind != "op" and not is_op(prev, *_OPERATOR_KW) or is_op(prev, ";")
+
+
+def in_target_list(nc: list[Token], k: int) -> bool:
+    """nc[k] is a comma and the targets after it lead to `=`: `T[k], n = v, 1` writes to T.
+
+    A list too long to follow within 64 tokens counts as a write.
+    """
+    limit = k + 64
+    while is_op(at(nc, k), ","):
+        k += 1
+        depth = 0
+        while k < len(nc):
+            if k > limit:
+                return True
+            spend()
+            tok = nc[k]
+            if is_op(tok, "(", "[", "{"):
+                depth += 1
+            elif is_op(tok, ")", "]", "}"):
+                if depth == 0:
+                    return False
+                depth -= 1
+            elif depth == 0 and is_op(tok, ",", "="):
+                break
+            elif depth == 0 and not (tok.kind == "name" or is_op(tok, ".", ":", "<", ">", "<<", ">>")
+                                     or (tok.kind == "string" and not is_op(at(nc, k - 1), ","))):
+                return False
+            k += 1
+    return is_op(at(nc, k), "=")
