@@ -82,7 +82,7 @@ The projects are not named here, because some of these problems are still in gam
 ## Known misses
 
 - Version 0.3.0 does not read handlers connected with the old lowercase `:connect`. The first set above had about 90 of them. The code after 0.3.0 reads them.
-- Handlers written as `function remote.OnServerInvoke(player, ...)` are not read. Seven of the 60 projects above use that form, about 70 times.
+- Version 0.3.0 does not read handlers written as `function remote.OnServerInvoke(player, ...)`. Seven of the 60 projects above use that form, about 70 times. The code after 0.3.0 reads them.
 - For `instance[property] = value`, RG001 names the instance and the value but not the property name.
 - RG002 accepts `if amount <= 0 then return end` as a range check. It does not notice that the upper limit is missing.
 - NevermoreEngine binds ten of its server handlers through its own `Remoting` class (`self._remoting.Name:Connect(function(player, ...)` and `:Bind(`). RemoteGuard does not read these yet, so the nine handlers in the table are only about half of that project's.

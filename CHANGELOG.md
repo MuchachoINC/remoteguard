@@ -2,10 +2,11 @@
 
 ## Unreleased
 
-Upgrading: handlers connected with lowercase `:connect` are checked for the first time, so older games can get new findings.
+Upgrading: handlers connected with lowercase `:connect` or written as `function remote.OnServerInvoke(player, ...)` are checked for the first time, so older games can get new findings.
 
 ### Findings that were missed
 
+- Handlers written as `function remote.OnServerInvoke(player, ...) ... end` are checked like `remote.OnServerInvoke = function(player, ...) ... end`.
 - Handlers connected with the old lowercase spelling, `remote.OnServerEvent:connect(...)`, are checked like `:Connect`. Roblox still runs them.
 - An `if` expression directly inside another, such as `local n = if a then 1 else if b then 2 else 3`, is read as part of the value. Before, the inner `if` was taken for a statement, so the handler seemed to end too late and a check could seem to cover code it doesn't.
 - A condition counts as a check only when it proves something about the value. `if ready and typeof(id) ~= "string" then return end`, `if not id == "a" then return end`, `if id == "admin" then return end` and a comparison with another value the client sent, or with a copy of one, used to silence every use below. So did `player:Kick()` without a `return`, a checked value that is later replaced by another client value, and `id = merge(id, tostring(n))`.
