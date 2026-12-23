@@ -41,10 +41,12 @@ _MONEY_WORDS = ("xp", "gem")
 _ARITH = frozenset({"+", "-", "*", "/", "//", "%", "^"})
 # Calls that use their argument as it is, so nothing is left to check further down.
 _ACTING_METHODS = _SINK_METHODS | {
-    "AddItem", "AddTag", "ApplyDescription", "ApplyImpulse", "Fire", "GetAsync", "Invoke", "Kick", "LoadAnimation",
-    "LoadAsset", "MoveTo", "PivotTo", "PostAsync", "PublishAsync", "RemoveAsync", "RequestAsync", "ReserveServer",
-    "SetAttribute", "SetNetworkOwner", "SetPrimaryPartCFrame", "Teleport", "TeleportAsync"}
-_BUILTIN_CALLS = frozenset({"assert", "error", "getmetatable", "ipairs", "next", "pairs", "pcall", "rawequal", "rawget",
+    "AddItem", "AddTag", "ApplyDescription", "ApplyImpulse", "AwardBadge", "Blockcast", "ChangeState", "Fire", "GetAsync",
+    "GetPartBoundsInBox", "GetPartBoundsInRadius", "GetPartsInPart", "GetPlayerByUserId", "Invoke", "JSONDecode", "Kick",
+    "LoadAnimation", "LoadAsset", "MoveTo", "PivotTo", "PostAsync", "PromptBundlePurchase", "PromptGamePassPurchase",
+    "PromptProductPurchase", "PromptPurchase", "PublishAsync", "Raycast", "RemoveAsync", "RequestAsync", "ReserveServer",
+    "SetAttribute", "SetNetworkOwner", "SetPrimaryPartCFrame", "Spherecast", "Teleport", "TeleportAsync"}
+_BUILTIN_CALLS = frozenset({"assert", "error", "game:GetService", "getmetatable", "ipairs", "next", "pairs", "pcall", "rawequal", "rawget",
                             "rawlen", "rawset", "setmetatable", "unpack", "xpcall"})
 _BUILTIN_PREFIXES = ("bit32.", "buffer.", "coroutine.", "debug.", "os.", "table.", "task.", "utf8.", "BrickColor.",
                      "CFrame.", "Color3.", "Enum.", "Instance.", "Ray.", "TweenInfo.", "UDim.", "UDim2.", "Vector2.", "Vector3.")
@@ -75,12 +77,23 @@ def _file_functions(text: str) -> dict:
     return functions_for_file(tokenize(text))
 
 
+_MAX_SAME_NAME = 8
+
+
 def functions_for_file(tokens: list[Token]) -> dict:
-    """Index same-file helpers from the already tokenized source."""
+    """Index same-file helpers from the already tokenized source.
+
+    `Ops.put` is found in `local Ops = { put = function` too, and a method `Shop:buy` also as `self.buy`.
+    """
     spend(len(tokens))
     nc = [t for t in tokens if t.kind != "comment"]
     funcs: dict = {}
+    tables: list[str] = []  # the name of every table constructor around the token, "" when it has none
     for i, tok in enumerate(nc):
+        if is_op(tok, "{"):
+            tables.append(_assigned_name(nc, i, tables))
+        elif is_op(tok, "}") and tables:
+            tables.pop()
         if not (tok.kind == "keyword" and tok.value == "function"):
             continue
         j, name, colon = i + 1, "", False
@@ -89,23 +102,52 @@ def functions_for_file(tokens: list[Token]) -> dict:
             colon = colon or nc[j].value == ":"
             name += nc[j].value.replace(":", ".")
             j += 1
-        if not name and i >= 2 and is_op(nc[i - 1], "="):
-            j = i - 2
-            while j >= 0 and (nc[j].kind == "name" or is_op(nc[j], ".")):
-                spend(len(name) + len(nc[j].value))
-                name = nc[j].value + name
-                j -= 1
+        name = name or _assigned_name(nc, i, tables)
         if not name:
             continue
         parsed = _parse_function(nc, i)
         if parsed is None:
-            funcs.setdefault(name, []).append(((), (), colon))
-            continue
-        params, header_end = parsed
-        end = match_block_end(nc, i)
-        spend(max(0, end - header_end))
-        funcs.setdefault(name, []).append((tuple(params), nc[header_end + 1 : end], colon))
+            helper: tuple = ((), (), colon)
+        else:
+            params, header_end = parsed
+            end = match_block_end(nc, i)
+            spend(max(0, end - header_end))
+            helper = (tuple(params), nc[header_end + 1 : end], colon)
+        _add_function(funcs, name, helper)
+        if colon or helper[0][:1] == ("self",):
+            _add_function(funcs, f"self.{last_segment(name)}", helper)
     return funcs
+
+
+def _assigned_name(nc: list[Token], i: int, tables: list[str]) -> str:
+    """The name that gets the value starting at nc[i]: `Ops.put` for `Ops.put = `, `local put: Put = ` gives `put`."""
+    if not is_op(at(nc, i - 1), "="):
+        return ""
+    name, j = "", i - 2
+    while j >= 0 and (nc[j].kind == "name" or is_op(nc[j], ".")):
+        spend(len(name) + len(nc[j].value))
+        name = nc[j].value + name
+        j -= 1
+    if is_op(at(nc, j), ":") and is_op(at(nc, j - 2), "local"):
+        return nc[j - 1].value
+    if tables and is_op(at(nc, j), "{", ",", ";"):  # a key: it belongs to the table around it
+        return f"{tables[-1]}.{name}" if tables[-1] and name else ""
+    return "" if is_op(at(nc, j), ",") else name  # `local a, b = ` gives the first value to `a`
+
+
+def _add_function(funcs: dict, name: str, helper: tuple) -> None:
+    """Keep each different definition once. With too many of one name, none of them can be trusted."""
+    known = funcs.setdefault(name, [])
+    if len(known) > _MAX_SAME_NAME:
+        return
+    params, body, colon = helper
+    for seen_params, seen_body, seen_colon in known:
+        spend(len(body))
+        if (seen_params, seen_colon, len(seen_body)) == (params, colon, len(body)) and all(
+            a.value == b.value for a, b in zip(seen_body, body)
+        ):
+            return
+    known.append(helper if len(known) < _MAX_SAME_NAME else ((), (), colon))
 
 
 class _Ctx:
@@ -118,7 +160,7 @@ class _Ctx:
         self.findings: list[Finding] = []
         self.tag_services = tag_services
         self.fixed_tables = fixed_tables
-        self.verdicts: dict[tuple, int] = {}  # (helpers entered, helper, parameter) -> verdict
+        self.verdicts: dict[tuple, tuple[int, str]] = {}  # (helpers entered, helper, parameter) -> verdict
 
     def add(self, rule: str, line: int, message: str, hint: str, severity: str | None = None) -> None:
         text = self.lines[line - 1].strip() if 0 < line <= len(self.lines) else ""
@@ -149,13 +191,6 @@ def _benign(nc: list[Token], u: int) -> bool:
         return True  # the last operand of an `if`/`elseif` condition is only tested too
     name = _call_of(nc, u)
     return bool(name) and (last_segment(name) in _BENIGN_CALLS or name.startswith(_BENIGN_PREFIXES))
-
-
-def _unknown_callee(ctx: _Ctx, nc: list[Token], u: int) -> str | None:
-    name = _call_of(nc, u)
-    if not name or name.replace(":", ".") in ctx.locals or last_segment(name).lower().startswith(("validate", "check", "is")):
-        return None
-    return name.replace(":", ".")
 
 
 # --- RG003 / RG001 -------------------------------------------------------------------
@@ -353,19 +388,63 @@ def _arg_index_in(nc: list[Token], k: int, u: int) -> int:
     """Zero-based position of nc[u] in the argument list opened at nc[k]."""
     depth = count = 0
     spend(max(0, u - k))
-    for tok in nc[k + 1 : u]:
-        if is_op(tok, "(", "[", "{"):
+    x = k + 1
+    while x < u:
+        tok = nc[x]
+        if is_op(tok, "function"):
+            x = match_block_end(nc, x)  # `return 1, 2` inside it is not two arguments
+        elif is_op(tok, "(", "[", "{"):
             depth += 1
         elif is_op(tok, ")", "]", "}"):
             depth -= 1
         elif depth == 0 and is_op(tok, ","):
             count += 1
+        x += 1
     return count
 
 
-def _unguarded(nc: list[Token], p: str) -> list[int]:
+_REDECLARED: list[tuple[list[Token], frozenset[str]]] = []  # a few recent token lists
+
+
+def _redeclared(nc: list[Token]) -> frozenset[str]:
+    """Names that are a local, a loop variable or a parameter somewhere in nc, unless the local is
+    itself a function or a table: `use` after `local use = Lib.use` is not the file's own `use`."""
+    for seen, names in _REDECLARED:
+        if seen is nc:
+            return names
+    spend(len(nc))
+    found: set[str] = set()
+    for i, tok in enumerate(nc):
+        if is_op(tok, "local", "for"):
+            j = i + 1
+            while at(nc, j) is not None and nc[j].kind == "name":
+                if not (is_op(at(nc, j + 1), "=") and is_op(at(nc, j + 2), "function", "{")):
+                    found.add(nc[j].value)
+                j += 2 if is_op(at(nc, j + 1), ",") else 1
+                if not is_op(at(nc, j - 1), ","):
+                    break
+        elif is_op(tok, "function"):
+            parsed = _parse_function(nc, i)
+            found.update(parsed[0] if parsed else ())
+    names = frozenset(found)
+    _REDECLARED.insert(0, (nc, names))
+    del _REDECLARED[8:]
+    return names
+
+
+def _own_functions(ctx: _Ctx, nc: list[Token], name: str, params: tuple = ()) -> list:
+    """The definitions in this file that a call of `name` in nc can reach."""
+    helpers = ctx.locals.get(name.replace(":", "."), [])
+    root = name.replace(":", ".").split(".", 1)[0]
+    if helpers and root != "self" and (root in params or root in _redeclared(nc)):
+        return []
+    return helpers
+
+
+def _unguarded(ctx: _Ctx, nc: list[Token], p: str, params: tuple = ()) -> list[int]:
     return [u for u in uses(nc, p)
-            if not _benign(nc, u) and not check(nc, p, u, "type") and not inline_checked(nc, p, u)]
+            if (not _benign(nc, u) or _own_functions(ctx, nc, _call_of(nc, u) or "", params))
+            and not check(nc, p, u, "type") and not inline_checked(nc, p, u)]
 
 
 _SAFE, _UNSEEN, _BAD = 0, 1, 2
@@ -375,52 +454,69 @@ _HELPER_DEPTH = 3
 def _acts_on(nc: list[Token], u: int, name: str) -> bool:
     """The call receiving nc[u] uses it as it is: a Roblox or Luau function, not one that could check it."""
     return bool(last_segment(name) in _ACTING_METHODS or name in _BUILTIN_CALLS or name.startswith(_BUILTIN_PREFIXES)
+                or (name.endswith(":Create") and "tween" in name.lower())  # TweenService:Create(instance, ...)
                 or _sink(nc, u) or _exec_sink(nc, u))
 
 
-def _verdict(ctx: _Ctx, nc: list[Token], p: str, u: int, entered: tuple) -> int:
-    """How an unguarded use ends: checked further down, passed out of sight, or used as it is."""
+def _verdict(ctx: _Ctx, nc: list[Token], p: str, u: int, entered: tuple, params: tuple = ()) -> tuple[int, str]:
+    """How an unguarded use ends: checked further down, passed out of sight (and to which call), or used as it is."""
     if lookup_guarded(nc, p, u, _fixed_tables(ctx)):
-        return _SAFE
+        return _SAFE, ""
     name = _call_of(nc, u)
     if not name:
-        return _BAD
-    helpers = ctx.locals.get(name.replace(":", "."))
+        return _BAD, ""
+    helpers = _own_functions(ctx, nc, name, params)
     if not helpers:
         # RG002 to RG004 only read the handler itself, so a sink inside a helper has to count here.
-        return _UNSEEN if _unknown_callee(ctx, nc, u) and not (entered and _acts_on(nc, u, name)) else _BAD
+        if last_segment(name).lower().startswith(("validate", "check", "is")) or (entered and _acts_on(nc, u, name)):
+            return _BAD, ""
+        return _UNSEEN, name.replace(":", ".")
     if len(entered) == _HELPER_DEPTH:
-        return _BAD
-    key = (*entered, (name, _arg_index(nc, u)))
+        return _BAD, ""
+    key = (*entered, (name, _arg_index(nc, u), p == "..."))
+    if key[-1] in entered:
+        return _BAD, ""
     if key not in ctx.verdicts:
-        ctx.verdicts[key] = _BAD if key[-1] in entered else max(_helper_verdict(ctx, h, key) for h in helpers)
+        ctx.verdicts[key] = _worst(_helper_verdict(ctx, h, key) for h in helpers)
     return ctx.verdicts[key]
 
 
-def _helper_verdict(ctx: _Ctx, helper: tuple, entered: tuple) -> int:
-    """The worst end of the parameter that the last call in `entered` fills, inside that same-file function."""
-    params, body, def_colon = helper
-    name, idx = entered[-1]
-    idx += (":" in name) - def_colon
-    if not 0 <= idx < len(params):
-        return _BAD
-    spend(len(body))
-    worst = _SAFE
-    for u in _unguarded(body, params[idx]):
-        worst = max(worst, _verdict(ctx, body, params[idx], u, entered))
-        if worst == _BAD:
+def _worst(verdicts) -> tuple[int, str]:
+    worst = (_SAFE, "")
+    for verdict in verdicts:
+        if verdict[0] > worst[0]:
+            worst = verdict
+        if worst[0] == _BAD:
             break
     return worst
 
 
+def _helper_verdict(ctx: _Ctx, helper: tuple, entered: tuple) -> tuple[int, str]:
+    """The worst end of the parameter that the last call in `entered` fills, inside that same-file function."""
+    params, body, def_colon = helper
+    name, idx, rest = entered[-1]
+    idx += (":" in name) - def_colon
+    if params and params[-1] == "...":
+        idx = min(idx, len(params) - 1)
+    if not 0 <= idx < len(params):
+        return _BAD, ""
+    filled = params[idx:] if rest else params[idx : idx + 1]  # `...` can fill every parameter from there on
+    spend(len(body) * len(filled))
+    return _worst(_verdict(ctx, body, p, u, entered, params) for p in filled for u in _unguarded(ctx, body, p, params))
+
+
 def _rg001(ctx: _Ctx, p: str) -> None:
     nc = ctx.nc
-    found = [(u, v) for u in _unguarded(nc, p) if (v := _verdict(ctx, nc, p, u, ())) != _SAFE]
+    found = [(u, v, outside) for u in _unguarded(ctx, nc, p)
+             for v, outside in (_verdict(ctx, nc, p, u, ()),) if v != _SAFE]
     if not found:
         return
-    line = nc[found[0][0]].line
-    if all(v == _UNSEEN for _, v in found):
-        ctx.add("RG001", line, f"'{p}' is passed to {_call_of(nc, found[0][0]).replace(':', '.')}(), so I can't see whether it is validated.",
+    first, _, outside = found[0]
+    line = nc[first].line
+    if all(v == _UNSEEN for _, v, _ in found):
+        name = _call_of(nc, first).replace(":", ".")
+        route = f"to {name}()" if name == outside else f"through {name}() to {outside}()"
+        ctx.add("RG001", line, f"'{p}' is passed {route}, so I can't see whether it is validated.",
                 f"Check typeof({p}) before passing it on, or confirm the callee validates it.", "low")
     else:
         ctx.add("RG001", line, f"Client-supplied '{p}' is used before any type check; a type annotation is not a runtime check.",

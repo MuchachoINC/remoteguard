@@ -81,3 +81,115 @@ def test_many_calls_between_helpers_stay_within_the_budget(tmp_path):
     raw = "\n".join(f"local function {name}(v) {f'{inner}(v) ' * 400}end"
                     for name, inner in (("c", "Mod.run"), ("b", "c"), ("a", "b")))
     assert severity(tmp_path, raw, "a(id)") == "low"
+
+
+@pytest.mark.parametrize("save, expected", [
+    ("first, second) data.item = second", "high"),
+    ("first, second) data.item = first", "high"),
+    ("first, ...) data.item = first", "high"),
+    ("first, ...) data.item = ...", "high"),
+    ("first, second) Mod.run(second)", "low"),
+    (") data.item = 1", "high"),
+])
+def test_varargs_fill_every_parameter_left(save, expected, tmp_path):
+    helpers = f"local function save({save} end\nlocal function relay(...) save(...) end"
+    target = tmp_path / "Shop.server.luau"
+    target.write_text(f"{helpers}\nremote.OnServerInvoke = function(player, ...)\nrelay(...)\nend\n", encoding="utf-8")
+    assert {f.severity for f in scan_path(target, load_config(tmp_path)).findings if f.rule == "RG001"} == {expected}
+
+
+def test_an_argument_can_land_in_the_varargs(tmp_path):
+    for body, expected in (("Mod.run(...)", "low"), ("data.item = ...", "high")):
+        assert severity(tmp_path, f"local function save(first, ...) {body} end", "save(1, 2, id)") == expected
+
+
+@pytest.mark.parametrize("first", [
+    "function() return 1, 2 end", "function(a, b) if a then return b, 1 end return a, b end", "{ 1, 2 }", "add(1, 2)",
+])
+def test_commas_inside_an_argument_do_not_count(first, tmp_path):
+    helpers = "local function save(callback, value, unused) data.item = value end"
+    assert severity(tmp_path, helpers, f"save({first}, id)") == "high"
+
+
+def test_a_function_in_the_file_is_read_whatever_its_name(tmp_path):
+    raw = "local Ops = {}\nfunction Ops.select(v) data.item = v end"
+    assert severity(tmp_path, raw, "Ops.select(id)") == "high"
+    assert severity(tmp_path, f"{raw}\nlocal function relay(v) Ops.select(v) end", "relay(id)") == "high"
+    assert severity(tmp_path, "", "print(select(2, id))") is None
+
+
+@pytest.mark.parametrize("body, expected", [("data.item = v", "high"), (f"{GUARD} data.item = v", None)])
+def test_functions_written_in_a_table_are_read(body, expected, tmp_path):
+    function = f"function(v) {body} end"
+    for helpers, call in [
+        (f"local Ops = {{ put = {function} }}", "Ops.put(id)"),
+        (f"local Ops: Types.Ops = {{\n on = true,\n put = {function},\n}}", "Ops.put(id)"),
+        (f"local Ops = {{ sub = {{ put = {function} }} }}", "Ops.sub.put(id)"),
+        (f"local M = {{}}\nM.Ops = {{ get = function() return {{ 1 }} end; put = {function} }}", "M.Ops.put(id)"),
+    ]:
+        assert severity(tmp_path, f"{helpers}\nlocal function relay(v) {call.replace('id', 'v')} end", "relay(id)") == expected
+        assert severity(tmp_path, helpers, call) == expected
+
+
+def test_a_key_in_a_table_without_a_name_is_not_a_function_name(tmp_path):
+    assert severity(tmp_path, f"register({{ put = function(v) {GUARD} data.item = v end }})", "put(id)") == "low"
+
+
+@pytest.mark.parametrize("handler", [
+    "local use = Lib.use\nuse(id)", "local a, use = 1, Lib.use\nuse(id)", "for _, use in list do use(id) end",
+    "each(function(use) use(id) end)",
+])
+def test_a_local_with_the_name_of_a_function_is_not_that_function(handler, tmp_path):
+    checked = f"local function use(v) {GUARD} data.item = v end"
+    assert severity(tmp_path, checked, handler) == "low"
+    assert severity(tmp_path, checked, "local use = function(v) data.item = v end\nuse(id)") == "high"
+
+
+def test_a_parameter_with_the_name_of_a_function_is_not_that_function(tmp_path):
+    helpers = f"local function save(v) {GUARD} data.item = v end\nlocal function run(save, v) save(v) end"
+    assert severity(tmp_path, helpers, "run(Lib.save, id)") == "low"
+
+
+@pytest.mark.parametrize("body, expected", [("data.item = v", "high"), (f"{GUARD} data.item = v", None), ("Mod.run(v)", "low")])
+def test_a_method_called_on_self_is_read(body, expected, tmp_path):
+    helpers = f"function Shop:b(v) {body} end\nfunction Shop:a(v) self:b(v) end"
+    assert severity(tmp_path, helpers, "Shop:a(id)") == expected
+    assert severity(tmp_path, helpers, "self:b(id)") == expected
+    dotted = helpers.replace("Shop:b(v)", "Shop.b(self, v)")
+    assert severity(tmp_path, dotted, "Shop:a(id)") == expected
+
+
+def test_the_second_name_does_not_get_the_first_value(tmp_path):
+    helpers = f"local a, b = function(v) {GUARD} data.item = v end, Lib.b"
+    assert severity(tmp_path, helpers, "b(id)") == "low"
+
+
+@pytest.mark.parametrize("call", [
+    "TweenService:Create(v, info, goal)", "BadgeService:AwardBadge(player.UserId, v)", "humanoid:ChangeState(v)",
+    "Market:PromptProductPurchase(player, v)", "Market:PromptGamePassPurchase(player, v)", "Players:GetPlayerByUserId(v)",
+    "Http:JSONDecode(v)", "game:GetService(v)", "workspace:Raycast(origin, v)", "workspace:GetPartBoundsInRadius(v, 5)",
+])
+def test_more_engine_calls_in_a_helper_stay_high(call, tmp_path):
+    assert severity(tmp_path, f"local function run(player, v) {call} end", "run(player, id)") == "high"
+
+
+def test_a_low_finding_names_the_call_it_could_not_follow(tmp_path):
+    target = tmp_path / "Shop.server.luau"
+    target.write_text("local function c(v) Inventory.add(v) end\nlocal function b(v) c(v) end\n"
+                      "remote.OnServerEvent:Connect(function(player, id, name)\nb(id)\nInventory.find(name)\nend)\n", encoding="utf-8")
+    found = [f.message for f in scan_path(target, load_config(tmp_path)).findings if f.rule == "RG001"]
+    assert found == [
+        "'id' is passed through b() to Inventory.add(), so I can't see whether it is validated.",
+        "'name' is passed to Inventory.find(), so I can't see whether it is validated.",
+    ]
+
+
+def test_a_file_with_one_name_a_thousand_times_is_read_to_the_end(tmp_path):
+    for body, high in (("data.item = v", 1000), (f"{GUARD} data.item = v", 0)):
+        block = (f"do local function save(v) {body} end "
+                 "remotes[i].OnServerInvoke = function(player, v) save(v) end end\n")
+        target = tmp_path / "Shop.server.luau"
+        target.write_text(block * 1000, encoding="utf-8")
+        result = scan_path(target, load_config(tmp_path))
+        assert result.handlers == 1000 and not result.warnings
+        assert sum(f.rule == "RG001" and f.severity == "high" for f in result.findings) == high
