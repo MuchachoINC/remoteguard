@@ -104,6 +104,8 @@ fail_on = "high"
 
 Findings in test files are reported as low, because tests call handlers in ways a game doesn't. A test file is one named like `Shop.spec.luau` or `Shop.test.lua`, or one inside a lowercase `test`, `tests`, `spec`, `specs` or `__tests__` folder of the project you scan. With a Rojo sourcemap every mapped file keeps its severity, because the map lists what the game contains. Use `exclude` to leave tests out completely.
 
+When the folder you scan has a Rojo project file at its top, findings in files that no project file maps are low as well, such as old copies, backups and benchmarks. They stay in the report, with the reason. Nothing changes when the project files don't settle what is in the game: one can't be read, a mapped folder is missing or linked, the game is built first (`darklua`, `tsconfig.json`, or a mapped `out`, `dist` or `build` folder), or no mapped file has a handler. To check such files at full severity, scan their folder on its own.
+
 Exclusions are case-sensitive glob patterns matched against slash-separated paths relative to the scan root. Wildcards can span separators. To suppress a finding for one handler, place `-- remoteguard: ignore RG005` on the binding line or the line above. A comma-separated list suppresses those rules. Leaving the list empty suppresses every rule for that handler.
 
 For an intentionally high-rate input remote, use a targeted suppression after verifying the server limits the work.
