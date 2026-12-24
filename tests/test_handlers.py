@@ -25,7 +25,10 @@ def test_named_lookup_charges_each_scope_visited():
     with analysis_budget(3):
         assert _visible_function("handle", scopes) is None
 
+from remoteguard.baseline import fingerprint
+from remoteguard.config import Config
 from remoteguard.handlers import find_handlers, match_block_end
+from remoteguard.scan import scan_path
 from remoteguard.tokenizer import tokenize
 
 
@@ -626,3 +629,98 @@ def test_self_client_is_checked_wherever_self_may_be_the_service(src):
 def test_an_unclosed_typeof_in_a_header_does_not_lose_the_handler():
     src = "R.OnServerEvent:Connect(function(player, a: typeof(b, n)\n  store.Value = n\nend)\n"
     assert len(_handlers(src)) == 1
+
+
+# --- `function remote.OnServerInvoke(player, ...)` ---------------------------------------
+
+
+def _reported(folder, source):
+    target = folder / "Shop.server.luau"
+    target.write_text(source, encoding="utf-8")
+    return [(f.rule, f.severity, f.line, f.remote, f.message, fingerprint(f)) for f in scan_path(target, Config()).findings]
+
+
+@pytest.mark.parametrize("remote", ["remote", "Remotes.Buy", "self.remote", "game.ReplicatedStorage.Remotes.Buy"])
+def test_a_function_definition_is_the_same_handler_as_an_assignment(remote, tmp_path):
+    body = "(player: Player, itemId: string, count: number): number?\n  data[player].coins += count\n  give(itemId.name)\n  return 1\nend\n"
+    defined = _reported(tmp_path, f"function {remote}.OnServerInvoke{body}")
+    assert defined == _reported(tmp_path, f"{remote}.OnServerInvoke = function{body}")
+    assert {(rule, found) for rule, _, _, found, _, _ in defined} == {("RG001", remote), ("RG002", remote)}
+
+
+def test_a_generic_definition_is_a_handler_too(tmp_path):
+    body = "<T, U...>(player: Player, itemId: T, ...: U...)\n  Bank.give(player, itemId.name)\nend\n"
+    defined = _reported(tmp_path, f"function remote.OnServerInvoke{body}")
+    assert defined == _reported(tmp_path, f"remote.OnServerInvoke = function{body}")
+    assert {rule for rule, *_ in defined} == {"RG001"}
+
+
+def test_a_defined_handler_ends_at_its_own_end():
+    (h,) = find("function r.OnServerInvoke(plr, a: T, ...): Array<T>\n  if a then use(a) end\nend\nafter()")
+    assert (h.remote, h.kind, h.params, h.line) == ("r", "invoke", ["plr", "a", "..."], 1)
+    assert body_text(h) == "if a then use ( a ) end"
+
+
+def test_a_call_or_another_name_is_not_a_defined_handler():
+    assert find("print(remote.OnServerInvoke(player, 1))\nfunction r.OnServerInvoked(p, a) end\nfunction OnServerInvoke(p, a) end") == []
+    assert find("function r.OnClientInvoke(a) end\nfunction r.OnServerEvent(p, a) end\nfunction r:OnServerInvoke(p, a) end") == []
+
+
+@pytest.mark.parametrize("source", [
+    "local Net = {}\nfunction Net.OnServerInvoke(name, callback) end",
+    "local Net = {}\nfunction Net.OnServerInvoke() end",
+    "local Net = setmetatable({}, {})\nfunction Net.OnServerInvoke(name, callback) end",
+    "local Net: { [string]: any } = {}\nfunction Net.OnServerInvoke(name: string, callback) end",
+    "local Net = { Server = {} }\nfunction Net.Server.OnServerInvoke(name, callback) end",
+    "local Net = { Shared = { 1, { 2 } }, Server = {} }\nfunction Net.Server.OnServerInvoke(name, callback) end",
+    "local Net = { Shared = Shared, Server = {} }\nfunction Net.Server.OnServerInvoke(name, callback) end",
+    "local Net = {}\nNet.Server = {}\nfunction Net.Server.OnServerInvoke(name, callback) end",
+])
+def test_a_function_that_registers_handlers_is_not_one(source):
+    assert find(source) == []  # it is called as `Net.OnServerInvoke("Buy", function(player, id) ... end)`
+
+
+@pytest.mark.parametrize("source", [
+    "local Net = {}\nfunction Net.OnServerInvoke(player, id) end",
+    "local Net = {}\nfunction Net.OnServerInvoke(_, id) end",
+    "local Net = {}\nfunction Net.Buy.OnServerInvoke(from, id) end",
+    "local Buy = Remotes.Buy\nfunction Buy.OnServerInvoke(from, id) end",
+    "Net.OnServerInvoke = function(from, id) end\nNet = {}",
+    "local Net = {}\nlocal Prices = { Buy = {} }\nfunction Net.Buy.OnServerInvoke(from, id) end",
+    "local Prices = {}\nPrices.Buy = {}\nlocal Buy = Remotes.Buy\nfunction Buy.OnServerInvoke(from, id) end",
+    "local Net = { { Buy = {} } }\nfunction Net.Buy.OnServerInvoke(from, id) end",
+    "local function f()\nlocal Buy = {}\nend\nlocal Buy = Remotes.Buy\nfunction Buy.OnServerInvoke(from, id) end",
+    "local function f()\nlocal Buy = {}\nend\nlocal Buy: RemoteFunction = Remotes.Buy\nfunction Buy.OnServerInvoke(from, id) end",
+    "local Net = { Buy = {} }\nNet.Buy = Remotes.Buy\nfunction Net.Buy.OnServerInvoke(from, id) end",
+    "local Net = {}\nNet = Remotes\nfunction Net.OnServerInvoke(from, id) end",
+    "local r = {}\nr, _ = Instance.new('RemoteFunction')\nfunction r.OnServerInvoke(from, id) end",
+    "local r, f = {}, 1\nr, f = Remotes.Buy, 2\nfunction r.OnServerInvoke(from, id) end",
+    "local a, r = {}, Remotes.Buy\nfunction r.OnServerInvoke(from, id) end",
+    "local r = {}\nf, r = 2, Remotes.Buy\nfunction r.OnServerInvoke(from, id) end",
+    "local r = {}\nfunction f()\nlocal a: number, r, _: any = 1, Remotes.Buy\nfunction r.OnServerInvoke(from, id) end\nend",
+    "local Buy = Remotes[{}]\nfunction Buy.OnServerInvoke(from, id) end",
+    "local Buy = find({ name = 'Buy' })\nfunction Buy.OnServerInvoke(from, id) end",
+    "if Buy == {} then end\nfunction Buy.OnServerInvoke(from, id) end",
+])
+def test_any_other_definition_is_a_handler(source):
+    assert len(find(source)) == 1
+
+
+def test_a_knit_method_with_this_name_is_found_once():
+    src = "local S = Knit.CreateService {}\nfunction S.Client:OnServerInvoke(player, id) end\nfunction r.OnServerInvoke(player, id) end\n"
+    assert [(h.remote, h.params) for h in _handlers(src)] == [("S.Client:OnServerInvoke", ["player", "id"]), ("r", ["player", "id"])]
+
+
+def test_many_registering_functions_stay_within_the_work_limit(tmp_path):
+    source = "local M = {}\n" + "".join(f"function M.OnServerInvoke(name, f)\n  local a{n} = f\nend\n" for n in range(3000))
+    target = tmp_path / "Shop.server.luau"
+    target.write_text(source, encoding="utf-8")
+    assert scan_path(target, Config()).warnings == []
+
+
+def test_a_long_chain_of_calls_stays_within_the_work_limit(tmp_path):
+    source = "r.OnServerInvoke = function(player, id) id.Parent = nil end\nx" + ".OnServerInvoke()" * 3000 + "\n"
+    target = tmp_path / "Shop.server.luau"
+    target.write_text(source, encoding="utf-8")
+    result = scan_path(target, Config())
+    assert result.warnings == [] and result.handlers == 1

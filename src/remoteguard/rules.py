@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from remoteguard.guards import check, fixed_tables_for_file, inline_bound
 from remoteguard.proofs import INSTANCE_TESTS, number_limit
-from remoteguard.handlers import Handler, _parse_function, match_block_end, spend
+from remoteguard.handlers import PLAYER_NAMES, PLAYER_WORDS, Handler, _parse_function, match_block_end, names_a_player, spend
 from remoteguard.inline import inline_checked
 from remoteguard.tokenizer import Token, tokenize
 from remoteguard.tokutil import at, callee, enclosing_parens, is_op, last_segment, stmt_start, strip, uses
@@ -22,8 +22,6 @@ RULES: dict[str, tuple[str, str]] = {
     "RG007": ("low", "Client-controlled player parameter"),
 }
 
-_PLAYER_NAMES = frozenset({"player", "plr", "p", "sender", "client", "caller", "plyr", "ply", "who"})
-_PLAYER_WORDS = ("player", "plr", "plyr")
 _BENIGN_CALLS = frozenset({"print", "warn", "tostring", "tonumber", "type", "typeof", "FindFirstChild",
                            "WaitForChild", "FindFirstChildOfClass", "FireClient", "FireAllClients",
                            "select", "error"})
@@ -158,7 +156,7 @@ def _add_function(funcs: dict, name: str, helper: tuple) -> None:
 
 
 def _others(params: tuple[str, ...], p: str) -> tuple[str, ...]:
-    return tuple(x for x in params if x != p and x != "self" and x.lower() not in _PLAYER_NAMES)
+    return tuple(x for x in params if x != p and x != "self" and x.lower() not in PLAYER_NAMES)
 
 
 class _Ctx:
@@ -719,10 +717,9 @@ def _rate_limited(nc: list[Token]) -> bool:
 
 def _rg007(ctx: _Ctx) -> None:
     params = ctx.h.params
-    first = params[0].lower() if params else ""
-    if not params or first in _PLAYER_NAMES or any(w in first for w in _PLAYER_WORDS):
+    if not params or names_a_player(params[0]):
         return
-    later = [p for p in params[1:] if any(w in p.lower() for w in _PLAYER_WORDS) or p.lower() == "ply"]
+    later = [p for p in params[1:] if any(w in p.lower() for w in PLAYER_WORDS) or p.lower() == "ply"]
     if later:
         ctx.add("RG007", ctx.h.line, f"First parameter '{params[0]}' is not named like a player, but '{later[0]}' is. The client may be sending a player.",
                 "The first parameter is always the calling player; never trust a player passed by the client.")

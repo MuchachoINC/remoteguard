@@ -20,6 +20,9 @@ _EXPR_KEYWORDS = frozenset({"return", "and", "or", "not", "in", "if", "elseif", 
 # `?` only ends an optional type and `...` a value, so an `if` after them starts a statement.
 _NO_EXPR_OPS = frozenset({")", "]", "}", ";", "?", "..."})
 _PAIRS = {"(": ")", "[": "]", "{": "}"}
+PLAYER_NAMES = frozenset({"player", "plr", "p", "sender", "client", "caller", "plyr", "ply", "who"})
+PLAYER_WORDS = ("player", "plr", "plyr")
+_TYPE_LENGTH = 60  # tokens looked at for the annotation in `local Net: { [string]: any } = {}`
 
 
 class AnalysisLimit(RuntimeError):
@@ -762,6 +765,69 @@ def _knit_owner(
     return owner in services or (allow_self and owner == "self")
 
 
+def names_a_player(name: str) -> bool:
+    low = name.lower()
+    return low in PLAYER_NAMES or any(word in low for word in PLAYER_WORDS)
+
+
+def _definition(nc: list[Token], i: int) -> int:
+    """Index of the `function` in `function Remotes.Buy.OnServerInvoke(` when nc[i] is the last name, else -1."""
+    if i < 3 or nc[i].value != "OnServerInvoke" or not _is(nc[i - 1], ".") or i + 1 >= len(nc):
+        return -1
+    if not (_is(nc[i + 1], "(") or _is(nc[i + 1], "<")):
+        return -1
+    while i > 1 and _is(nc[i - 1], ".") and nc[i - 2].kind == "name":
+        spend()
+        i -= 2
+    return i - 1 if i and _is(nc[i - 1], "function") else -1
+
+
+def _own_tables(nc: list[Token]) -> frozenset[str]:
+    """The names that only ever stand for a table written out in the file: `Net` and `Net.Server` in
+    `local Net = { Server = {} }`."""
+    spend(len(nc))
+    found: set[str] = set()
+    others: set[str] = set()
+    around: list[str] = []  # the name of each table that is open here
+    for k, tok in enumerate(nc):
+        if _is(tok, "}") and around:
+            around.pop()
+        elif _is(tok, "{"):
+            made = k > 1 and _is(nc[k - 1], "(") and nc[k - 2].value == "setmetatable"
+            names = _assigned_names(nc, k - 3 if made else k - 1)
+            if around:
+                name = f"{around[-1]}.{names[0]}" if names[0] and around[-1] else ""
+            else:
+                name = names[0] if len(names) == 1 else ""  # not sure which one of `a, b = {}, c`
+            around.append(name)
+            found.add(name)
+        elif _is(tok, "=") and not around and k + 1 < len(nc) and not _is(nc[k + 1], "{") and nc[k + 1].value != "setmetatable":
+            others.update(_assigned_names(nc, k))
+    return frozenset(found - others)
+
+
+def _assigned_names(nc: list[Token], k: int) -> list[str]:
+    """`Net.Server` in `Net.Server = ...`, `Net` in `local Net: Type = ...`, or `b` and `a` in `a, b = ...`,
+    where nc[k] is the `=`. One empty text when it assigns nothing with a name."""
+    names: list[str] = []
+    end = k if k > 0 and _is(nc[k], "=") else 0  # just past a target, with its type
+    while end > 0:
+        name = end - 1
+        for n in range(end - 1, max(end - _TYPE_LENGTH, 1), -1):
+            spend()
+            if _is(nc[n], ":") and (_is(nc[n - 2], "local") or _is(nc[n - 2], ",")) and _skip_type(nc, n + 1) == end:
+                name = n - 1
+                break
+            if nc[n].kind == "keyword" and nc[n].value not in ("nil", "true", "false"):
+                break
+        if nc[name].kind != "name":
+            break
+        start = _expr_start(nc, name)
+        names.append("".join(tok.value for tok in nc[start:name + 1]))
+        end = start - 1 if start and _is(nc[start - 1], ",") else 0
+    return names or [""]
+
+
 def find_handlers(
     tokens: list[Token], path: str, *, warnings: list[str] | None = None
 ) -> list[Handler]:
@@ -774,12 +840,14 @@ def find_handlers(
     field_functions: dict[str, int] | None = None
     client_entries: dict[int, str] | None = None
     knit_signal = -1
+    own_tables: frozenset[str] | None = None
     services = knit_services(nc)
     knit = bool(services)
     for i, tok in enumerate(nc):
         spend()
         expression_start = _observe_scope(nc, i, scopes, expression_start)
         drop_self = False
+        definition = -1
         remote: str | None = None
         if knit and _is(tok, "function"):
             # A method on a Knit service's Client table is callable by any player.
@@ -826,6 +894,10 @@ def find_handlers(
             kind, arg, drop_self = "invoke", i + 5, True
         elif tok.kind != "name" or tok.value not in ("OnServerEvent", "OnServerInvoke"):
             continue
+        elif (definition := _definition(nc, i)) >= 0:
+            if knit and _knit_method(nc, definition, services) is not None:
+                continue  # already found at `function`
+            kind, arg = "invoke", definition
         elif i < 2 or not _is(nc[i - 1], "."):
             continue
         elif tok.value == "OnServerEvent":
@@ -861,6 +933,12 @@ def find_handlers(
         if drop_self:
             # `function Service.Client.Method(self, player, ...)` names the service table first.
             params = params[1:]
+        if definition >= 0 and not (params and (names_a_player(params[0]) or params[0].startswith("_"))):
+            # `function Net.OnServerInvoke(name, callback)` on the file's own table registers a handler.
+            if own_tables is None:
+                own_tables = _own_tables(nc)
+            if "".join(tok.value for tok in nc[definition + 1:i - 1]) in own_tables:
+                continue
         # The outer function itself does not count toward the nested-block limit.
         end_idx = match_block_end(
             tokens, orig[f], max_depth=_MAX_HANDLER_NESTING + 1, header_end=orig[header_end]
