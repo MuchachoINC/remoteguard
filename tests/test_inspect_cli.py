@@ -126,3 +126,27 @@ def test_names_the_output_cannot_show_do_not_stop_it(tmp_path):
     done = subprocess.run([sys.executable, "-m", "remoteguard", "inspect", str(tmp_path)], capture_output=True,
                           env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONPATH": str(SOURCE)})
     assert done.returncode == 1 and b"worked-out-require" in done.stdout
+
+
+def test_a_script_without_source_does_not_hide_the_others(tmp_path, capsys):
+    data = xml(item("Script", "Empty"), item("Script", "Evil", Source="require(1+2)"))
+    (tmp_path / "a.rbxmx").write_bytes(data)
+    assert main(["inspect", str(tmp_path)]) == 1
+    got = capsys.readouterr()
+    assert "Evil:1: STRONG" in got.out and "Empty" in got.err and "1 script in" in got.out
+
+
+def test_an_unreadable_folder_does_not_hide_the_others(tmp_path, monkeypatch, capsys):
+    (tmp_path / "a.lua").write_text("require(1+2)")
+    (tmp_path / "locked").mkdir()
+    scandir = os.scandir
+
+    def locked(path):
+        if str(path).endswith("locked"):
+            raise PermissionError(13, "Access is denied", str(path))
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", locked)
+    assert main(["inspect", str(tmp_path)]) == 1
+    got = capsys.readouterr()
+    assert "a.lua:1" in got.out and "locked: Access is denied" in got.err

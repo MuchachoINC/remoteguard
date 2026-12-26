@@ -26,6 +26,7 @@ class PlacedScript:
     parent_kind: str  # "" at the top of the file
     source: str
     disabled: bool = False
+    problem: str = ""  # why its source could not be read
 
 
 @dataclass(slots=True)
@@ -35,6 +36,7 @@ class _Object:
     name: str = ""
     source: str | None = None
     disabled: bool = False
+    problem: str = ""
 
 
 def _is_script(kind: str) -> bool:
@@ -55,13 +57,8 @@ def read_scripts(data: bytes) -> list[PlacedScript]:
         objects = _read_xml(data)
     else:
         raise Unreadable("not a Roblox place or model file")
-    found = []
-    for one in objects:
-        if one.kind in SCRIPT_KINDS and one.source is None:
-            raise Unreadable(f'the script "{one.name[:_MAX_NAME]}" has no Source')
-        if one.source is not None and _is_script(one.kind):
-            found.append(_placed(one))
-    return found
+    return [_placed(one) for one in objects
+            if one.kind in SCRIPT_KINDS or (_is_script(one.kind) and (one.source is not None or one.problem))]
 
 
 def _placed(script: _Object) -> PlacedScript:
@@ -74,7 +71,8 @@ def _placed(script: _Object) -> PlacedScript:
         names.append(one.name[:_MAX_NAME])
         one = one.parent
     return PlacedScript("/".join(reversed(names)), script.kind, script.parent.kind if script.parent else "",
-                        script.source or "", script.disabled)
+                        script.source or "", script.disabled,
+                        script.problem or ("it has no Source" if script.source is None else ""))
 
 
 # Binary files: https://dom.rojo.space/binary
@@ -172,7 +170,8 @@ def _property(reader: _Reader, kinds: dict[int, tuple[str, list[_Object]]]) -> N
         if reader.at != len(reader.data):
             raise Damaged("a property is longer than it should be")
     elif name == "Source" and _is_script(kind):
-        raise Unreadable(f"a script's Source is stored in an unknown way ({form})")
+        for one in own:
+            one.problem = f"its Source is stored in an unknown way ({form})"
 
 
 class _Reader:
@@ -238,9 +237,11 @@ class _Xml:
                 if not _is_script(self.open[-1].kind):
                     return
                 if tag not in ("ProtectedString", "string"):
-                    raise Unreadable(f"a script's Source is stored in an unknown way ({tag[:_MAX_NAME]})")
+                    self.open[-1].problem = f"its Source is stored in an unknown way ({tag[:_MAX_NAME]})"
+                    return
                 if self.open[-1].source is not None:
-                    raise Unreadable("a script has two Sources")
+                    self.open[-1].problem = "it has two Sources"
+                    return
             self.reading, self.text = name, []
 
     def end(self, tag: str) -> None:

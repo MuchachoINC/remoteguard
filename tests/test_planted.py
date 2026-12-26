@@ -84,8 +84,10 @@ def test_a_plain_number_reaches_require_in_other_ways(source):
     assert signs(source) == {("look", "outside-module")}
 
 
-def test_code_pushed_out_of_sight_is_strong():
-    assert ("strong", "out-of-sight") in signs("local a = 1" + " " * 300 + "require(123456789)")
+@pytest.mark.parametrize("before", ["local a = 1", "local a = 1\n", "--[[ a\nb ]]", "if a then\n    b()\n", ""])
+@pytest.mark.parametrize("space", [" " * 300, "\t" * 150])
+def test_code_pushed_out_of_sight_is_strong(before, space):
+    assert ("strong", "out-of-sight") in signs(before + space + "require(123456789)")
 
 
 @pytest.mark.parametrize("source", [
@@ -169,7 +171,8 @@ def test_ordinary_loading_from_outside_is_only_worth_a_look(source, sign):
     'local text = "hello " .. "world"',
     "local x = 1" + " " * 300 + "-- far away comment",
     "local text = [[" + " " * 300 + "x]]",
-    " " * 300 + "deep()",
+    "".join(" " * k + "f(\n" for k in range(0, 400, 40)),
+    " " * 300 + "-- far away comment",
     "local function require(x) end",
     "t.require(5 + 5)",
     "require(Dict.tonumber)(Dict)",
@@ -244,6 +247,17 @@ def test_the_same_sign_is_told_once_for_each_line():
     ("p.Chatted:Connect(function(m) loadstring(m:sub(5))() end)", "strong", "runs-player-text"),
     ("local id = tonumber(x) if a then id = script.A end require(id)", "strong", "worked-out-require"),
     ("local r = require do local r = print end r(tonumber(x))", "strong", "worked-out-require"),
+    ("getfenv()['loadstring'](game:HttpGet(url))()", "strong", "runs-download"),
+    ("require(http:JSONDecode(http:GetAsync(url)).id)", "strong", "worked-out-require"),
+    ("function remote.OnServerInvoke(player, code) return loadstring(code)() end", "strong", "runs-player-text"),
+    ("local function run(player, code) loadstring(code)() end remote.OnServerEvent:Connect(run)", "strong",
+     "runs-player-text"),
+    ("local run = function(player, code) loadstring(code)() end remote.OnServerEvent:Connect(run)", "strong",
+     "runs-player-text"),
+    ("local function run(player, code) loadstring(code)() end remote.OnServerInvoke = run", "strong",
+     "runs-player-text"),
+    ("function M.run(player, code) loadstring(code)() end remote.OnServerEvent:Once(M.run)", "strong",
+     "runs-player-text"),
     ("local base = 123456789 local id = base + 1 require(id)", "strong", "worked-out-require"),
     ("local env = getfenv() env.require(123456789)", "look", "outside-module"),
     ("local env = getfenv() local load = env.require load(123456789)", "look", "outside-module"),
@@ -276,6 +290,9 @@ def test_other_ways_to_write_the_same(source, level, sign):
     "local settings = { Main = tonumber('2') } require(script.Main)",
     "settings.Main = tonumber('2') require(script.Main)",
     "local n = #list + 1 require(list[n])",
+    "require(Modules[store:GetAsync(key)])",
+    "require(Modules:FindFirstChild(store:GetAsync(key)))",
+    "local function run(player, code) loadstring('return 1')() end remote.OnServerEvent:Connect(run)",
     "e.OnServerEvent:Connect(function(p, name) local tool = Tools:FindFirstChild('a' .. name) require(tool) end)",
     "local t = { run = function() local id = tonumber(x); id = script.A; require(id) end }",
     "getfenv()[`print`]('hi')",

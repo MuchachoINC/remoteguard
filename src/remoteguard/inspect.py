@@ -53,8 +53,10 @@ def _checked(path: Path) -> bool:
 def _files(root: Path, result: Inspection) -> list[Path]:
     found = []
 
-    def failed(error: OSError) -> None:
-        raise error
+    def failed(error: OSError) -> None:  # one bad folder must not hide what the others hold
+        path = Path(error.filename) if error.filename else root
+        shown = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
+        result.unread.append((shown, error.strerror or str(error)))
 
     for current, folders, names in os.walk(root, onerror=failed):
         here = Path(current)
@@ -79,7 +81,12 @@ def _inspect_file(path: Path, shown: str, result: Inspection) -> None:
     try:
         data = read_regular(path, _MAX_FILE_BYTES)
         if path.suffix.lower() in PLACE_EXTENSIONS:
-            scripts = [(one.path, one.source, one.parent_kind) for one in read_scripts(data)]
+            scripts = []
+            for one in read_scripts(data):
+                if one.problem:
+                    result.unread.append((f"{shown} {one.path}", one.problem))
+                else:
+                    scripts.append((one.path, one.source, one.parent_kind))
         else:
             wide = data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
             scripts = [("", data.decode("utf-16" if wide else "utf-8-sig", "replace"), "")]

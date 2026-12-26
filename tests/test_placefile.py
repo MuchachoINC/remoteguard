@@ -53,8 +53,8 @@ def test_says_why_a_file_could_not_be_read(data, reason):
 
 def test_a_source_of_an_unknown_kind_is_not_passed_over():
     data = binary(item("Script", "A", Source="x()")).replace(b"Source\x01", b"Source\x1c")
-    with pytest.raises(Unreadable, match="Source"):
-        read_scripts(data)
+    [one] = read_scripts(data)
+    assert "unknown way" in one.problem
 
 
 def test_a_chunk_that_claims_a_huge_size_is_refused(monkeypatch):
@@ -109,10 +109,9 @@ def _source(number, *sources, more=b""):
     _kinds(_source(0, "x()"), _inst(0, "Script", [0])),
     _kinds(_inst(0, "Script", [0]), _inst(0, "Folder", [1]), _source(0, "x()")),
     _kinds(_inst(0, "Script", [0]), _source(0, "x()"), _source(0, "print()")),
-    _kinds(_inst(0, "Script", [0])),
     _kinds(_inst(0, "Script", [0]), _source(0, "x()", more=b"hidden")),
     _kinds(_inst(0, "Script", [0]), _source(0, "x()")) + b"more",
-], ids=["same number", "same number twice", "source first", "same class", "two sources", "no source", "more text",
+], ids=["same number", "same number twice", "source first", "same class", "two sources", "more text",
         "more after the end"])
 def test_a_file_that_could_hide_a_script_is_refused(data):
     with pytest.raises(Unreadable):
@@ -122,13 +121,26 @@ def test_a_file_that_could_hide_a_script_is_refused(data):
 @pytest.mark.parametrize("inside", [
     '<SharedString name="Source">bWQ1</SharedString>',
     '<BinaryString name="Source">cHJpbnQoKQ==</BinaryString>',
-    '<ProtectedString name="Source">x()<b/></ProtectedString>',
     '<ProtectedString name="Source">x()</ProtectedString><ProtectedString name="Source">print()</ProtectedString>',
+    '<SharedString name="Source">bWQ1</SharedString><ProtectedString name="Source">print()</ProtectedString>',
     "",
 ])
-def test_an_xml_script_that_could_hide_its_source_is_refused(inside):
+def test_an_xml_script_without_one_clear_source_has_a_problem_and_the_others_are_read(inside):
+    data = (f'<roblox><Item class="Script"><Properties>{inside}</Properties></Item>'
+            '<Item class="Script"><Properties><string name="Source">x()</string></Properties></Item></roblox>')
+    first, second = read_scripts(data.encode())
+    assert "Source" in first.problem and (second.source, second.problem) == ("x()", "")
+
+
+def test_a_binary_script_without_source_has_a_problem():
+    [one] = read_scripts(_kinds(_inst(0, "Script", [0])))
+    assert "Source" in one.problem
+
+
+def test_an_xml_source_with_parts_inside_is_refused():
     with pytest.raises(Unreadable):
-        read_scripts(f'<roblox><Item class="Script"><Properties>{inside}</Properties></Item></roblox>'.encode())
+        read_scripts(b'<roblox><Item class="Script"><Properties><ProtectedString name="Source">x()<b/>'
+                     b'</ProtectedString></Properties></Item></roblox>')
 
 
 @pytest.mark.parametrize("tag", ["item", "r:Item", "Folder"])

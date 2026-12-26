@@ -80,9 +80,18 @@ def _short(number: str) -> str:
 
 
 def _far_right(tokens: list[Token]) -> list[int]:
-    return [after.line for before, after in zip(tokens, tokens[1:])
-            if before.line == after.line and after.kind != "comment" and "\n" not in before.value
-            and after.col - before.col - len(before.value) >= _FAR]
+    found, indent, end_line, end = [], 1, 0, 1  # where the last line of code began, and where the last token ended
+    for token in tokens:
+        if token.kind != "comment":
+            first = token.line != end_line
+            if token.col - (indent if first else end) >= _FAR:
+                found.append(token.line)
+            if first:
+                indent = token.col
+        lines = token.value.count("\n")
+        end_line = token.line + lines
+        end = len(token.value) - token.value.rfind("\n") if lines else token.col + len(token.value)
+    return found
 
 
 # The code is first written in one plain way, so that every check has only one form to read.
@@ -222,7 +231,7 @@ def _plainer(code: list[Token]) -> list[Token]:
     while at < len(code):
         token = code[at]
         name = (_PLAIN_NAME.fullmatch(code[at + 1].value) if token.value == "[" and _is(code, at + 2, "]") and found
-                and found[-1].kind == "name" else None)
+                and (found[-1].kind == "name" or found[-1].value in (")", "]")) else None)
         if name:
             found += [replace(token, value="."), Token("name", name[2], token.line, code[at + 1].col)]
             at += 3
@@ -360,6 +369,23 @@ def _function_ends(code: list[Token]) -> tuple[dict[int, int], set[int]]:
     return ends, inline
 
 
+def _handlers(code: list[Token]) -> set[str]:
+    """The names of functions that get what players send: `event:Connect(name)` and `remote.OnServerInvoke = name`."""
+    found = set()
+    for at, token in enumerate(code):
+        if token.value == "OnServerEvent" and _is(code, at + 1, ":") and _is(code, at + 3, "("):
+            end, last = at + 4, ")"
+        elif token.value == "OnServerInvoke" and _is(code, at + 1, "="):
+            end, last = at + 2, ""
+        else:
+            continue
+        while end + 1 < len(code) and code[end].kind == "name" and code[end + 1].value == ".":
+            end += 2
+        if end < len(code) and code[end].kind == "name" and (not last or _is(code, end + 1, last)):
+            found.add(code[end].value)
+    return found
+
+
 @dataclass(frozen=True)
 class _Held:
     """What a name holds. `kind` is one of: "call" (a function in _CALLS), "globals", "number" (written out, or with
@@ -378,6 +404,7 @@ class _Reader:
         self.ends, self.inline = _function_ends(code)
         self.downloads = [at for at, token in enumerate(code) if token.kind == "name" and token.value in _DOWNLOADS]
         self.letters = [at for at, token in enumerate(code) if token.value == "char" and _is(code, at + 1, "(")]
+        self.handlers = _handlers(code)
         self.scopes: list[set[str]] = [set()]  # the names that each open block brought
         self.names: dict[str, list[tuple[int, _Held | None]]] = {}  # what a name holds, by block, the innermost last
         for name in _CALLS:
@@ -438,7 +465,10 @@ class _Reader:
         sent: list[str] = []
         if _is(code, at - 4, "OnServerEvent", ":") and _is(code, at - 1, "("):
             sent = names[1:]
-        elif _is(code, at - 2, "OnServerInvoke", "="):
+        elif _is(code, at - 2, "OnServerInvoke", "=") or _is(code, start - 1, "OnServerInvoke"):
+            sent = names[1:]
+        elif (code[start - 1].value if start > at + 1 else code[at - 2].value if _is(code, at - 1, "=")
+              else "") in self.handlers:
             sent = names[1:]
         elif _is(code, at - 4, "Chatted", ":") and _is(code, at - 1, "("):
             sent = names
@@ -708,6 +738,10 @@ class _Reader:
             return
         if start == last and first.kind == "number":
             self._module(line, first)
+            return
+        if self._has(self.downloads, start, end) and not any(
+                one.value in ("[", "FindFirstChild", "WaitForChild") for one in code[start:min(end, start + _LONG)]):
+            self.add(line, "strong", "worked-out-require", "require gets what it downloads")
             return
         worked_out = first.value in ("math", "bit32") and _is(code, start + 1, ".")
         at, end = start, min(end, start + _LONG)
