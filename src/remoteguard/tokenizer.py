@@ -36,6 +36,67 @@ class Token:
     col: int  # 1-based
 
 
+def _after_z(src: str, pos: int) -> int:
+    """`\\z` in a string skips the white space after it, line ends too."""
+    pos += 2
+    while pos < len(src) and src[pos] in " \t\f\v\n":
+        pos += 1
+    return pos
+
+
+def _interpolated(src: str, pos: int) -> tuple[int, list[tuple[bool, int, int]]]:
+    """Reads the `text {code} text` that starts at pos. Gives where it ends, or -1 if it doesn't, and its parts:
+    whether each is code, and where it starts and ends."""
+    parts: list[tuple[bool, int, int]] = []
+    open_: list[str] = ["`"]  # the strings and braces that are still open
+    n, i, start = len(src), pos + 1, pos + 1
+    while i < n:
+        ch = src[i]
+        if open_[-1] == "`":
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == "`":
+                open_.pop()
+                if not open_:
+                    parts.append((False, start, i))
+                    return i + 1, parts
+            elif ch == "{":
+                if len(open_) == 1:
+                    parts.append((False, start, i))
+                    start = i + 1
+                open_.append("{")
+        elif ch == "}":
+            open_.pop()
+            if len(open_) == 1:
+                parts.append((True, start, i))
+                start = i + 1
+        elif ch in "`{":
+            open_.append(ch)
+        elif ch in "\"'":
+            i += 1
+            while i < n and src[i] != ch and src[i] != "\n":
+                if src.startswith("\\z", i):
+                    i = _after_z(src, i)
+                else:
+                    i += 2 if src[i] == "\\" else 1
+        elif src.startswith("--", i) or ch == "[":
+            long = _LONG_OPEN.match(src, i + 2 if ch == "-" else i)
+            if long:
+                end = src.find("]" + long.group(1) + "]", long.end())
+                i = n if end < 0 else end + len(long.group(1)) + 1
+            elif ch == "-":
+                end = src.find("\n", i)
+                i = n if end < 0 else end
+        i += 1
+    return -1, []
+
+
+def interpolated_parts(raw: str) -> list[tuple[bool, str]]:
+    """The parts of a `text {code} text` token, and whether each is code."""
+    return [(is_code, raw[start:end]) for is_code, start, end in _interpolated(raw, 0)[1]]
+
+
 def tokenize(source: str) -> list[Token]:
     return tokenize_with_warnings(source)[0]
 
@@ -47,6 +108,7 @@ def tokenize_with_warnings(source: str) -> tuple[list[Token], list[str]]:
     n = len(src)
     i = 0
     line = 1
+    broken = False  # after `{ that never ends, such strings are read up to the next `
     line_start = 0  # index of the first character of the current line
 
     def emit(kind: str, start: int, end: int, start_line: int, start_col: int) -> None:
@@ -70,6 +132,9 @@ def tokenize_with_warnings(source: str) -> tuple[list[Token], list[str]]:
         j = pos + 1
         while j < n:
             c = src[j]
+            if src.startswith("\\z", j):
+                j = _after_z(src, j)
+                continue
             if c == "\\":
                 j += 2
                 continue
@@ -116,7 +181,12 @@ def tokenize_with_warnings(source: str) -> tuple[list[Token], list[str]]:
             advance_lines(i, end)
             i = end
         elif ch in "\"'`":
-            end, closed = quoted_end(i, ch)
+            end, closed = _interpolated(src, i)[0] if ch == "`" and not broken else -1, True
+            if ch == "`" and end < 0 and not broken:
+                broken = True
+                warnings.append(f"line {line}: unterminated code in an interpolated string")
+            if end < 0:
+                end, closed = quoted_end(i, ch)
             if not closed:
                 warnings.append(f"line {line}: unterminated string")
             emit("string", i, end, start_line, col)
