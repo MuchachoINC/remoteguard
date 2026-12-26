@@ -379,11 +379,59 @@ def _handlers(code: list[Token]) -> set[str]:
             end, last = at + 2, ""
         else:
             continue
+        start = end
         while end + 1 < len(code) and code[end].kind == "name" and code[end + 1].value == ".":
             end += 2
-        if end < len(code) and code[end].kind == "name" and (not last or _is(code, end + 1, last)):
-            found.add(code[end].value)
+        if end >= len(code) or code[end].kind != "name" or (last and not _is(code, end + 1, last)):
+            continue
+        after = code[end + 1] if end + 1 < len(code) else None
+        if after is None or not (after.kind == "string" or after.value in ("(", "{", ":", "[")):  # not make(...)
+            found.add("".join(one.value for one in code[start:end + 1]))
     return found
+
+
+def _name_before(code: list[Token], end: int) -> str:
+    """The name that ends right before `end`, such as `pets.equip`."""
+    if not end or code[end - 1].kind != "name":
+        return ""
+    start = end - 1
+    while start > 1 and code[start - 1].value in (".", ":") and code[start - 2].kind == "name":
+        start -= 2
+    return "".join("." if one.value == ":" else one.value for one in code[start:end])
+
+
+def _functions(code: list[Token], ends: dict[int, int]) -> tuple[dict[int, str], set[str]]:
+    """The name that each `function` is given, with the tables it stands in, and the names that get something else.
+
+    A name starts with `?` when its table has none."""
+    names, others = {}, set()
+    waiting: list[tuple[int, str | None]] = []  # open tables and their names, and open functions, which have none
+    for at, token in enumerate(code):
+        while waiting and waiting[-1][1] is None and waiting[-1][0] <= at:
+            waiting.pop()
+        if token.value == "}" and waiting and waiting[-1][1] is not None:
+            waiting.pop()
+        elif token.value in ("function", "{", "="):
+            if token.value == "function" and at + 1 < len(code) and code[at + 1].kind == "name":
+                end = at + 2
+                while end + 1 < len(code) and code[end].value in (".", ":"):
+                    end += 2
+                name = _name_before(code, end)
+            else:
+                equals = at if token.value == "=" else at - 1
+                name = _name_before(code, equals) if _is(code, equals, "=") else ""
+                if waiting and waiting[-1][1] is not None:
+                    table = waiting[-1][1]
+                    name = f"{table}.{name}" if name and len(table) < 200 else f"?.{name}"
+            if token.value == "=":
+                if not (_is(code, at + 1, "function") or _is(code, at + 1, "{")):
+                    others.add(name)
+            elif token.value == "{":
+                waiting.append((at, name or "?"))
+            else:
+                names[at] = name
+                waiting.append((ends.get(at, len(code)), None))
+    return names, others
 
 
 @dataclass(frozen=True)
@@ -404,7 +452,7 @@ class _Reader:
         self.ends, self.inline = _function_ends(code)
         self.downloads = [at for at, token in enumerate(code) if token.kind == "name" and token.value in _DOWNLOADS]
         self.letters = [at for at, token in enumerate(code) if token.value == "char" and _is(code, at + 1, "(")]
-        self.handlers = _handlers(code)
+        self.handlers = self._named_handlers()
         self.scopes: list[set[str]] = [set()]  # the names that each open block brought
         self.names: dict[str, list[tuple[int, _Held | None]]] = {}  # what a name holds, by block, the innermost last
         for name in _CALLS:
@@ -414,6 +462,21 @@ class _Reader:
         # A name holds its new value only after the statement that gives it: (from where, order, name, value, local)
         self.later: list[tuple[int, int, str, _Held | None, bool]] = []
         self.count = 0
+
+    def _named_handlers(self) -> set[int]:
+        """Where the functions start that are handlers by their name.
+
+        `Connect(pets.equip)` means the function with that whole name. If this file has none, or gives the name
+        something else too, any function called `equip` may be meant."""
+        names, others = _functions(self.code, self.ends)
+        whole, last = _handlers(self.code), set()
+        written = set(names.values())
+        for name in whole:
+            parts = name.split(".")
+            if name not in written or len(parts) > 8 or any(
+                    ".".join(parts[:end]) in others for end in range(1, len(parts) + 1)):
+                last.add(parts[-1])
+        return {at for at, name in names.items() if name in whole or name.rpartition(".")[2] in last}
 
     def read(self) -> None:
         code, loops = self.code, set()
@@ -467,8 +530,7 @@ class _Reader:
             sent = names[1:]
         elif _is(code, at - 2, "OnServerInvoke", "=") or _is(code, start - 1, "OnServerInvoke"):
             sent = names[1:]
-        elif (code[start - 1].value if start > at + 1 else code[at - 2].value if _is(code, at - 1, "=")
-              else "") in self.handlers:
+        elif at in self.handlers:
             sent = names[1:]
         elif _is(code, at - 4, "Chatted", ":") and _is(code, at - 1, "("):
             sent = names

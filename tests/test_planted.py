@@ -254,6 +254,29 @@ def test_the_same_sign_is_told_once_for_each_line():
      "runs-player-text"),
     ("local run = function(player, code) loadstring(code)() end remote.OnServerEvent:Connect(run)", "strong",
      "runs-player-text"),
+    ("function A.run(player, code) loadstring(code)() end remote.OnServerEvent:Connect(A.run)",
+     "strong", "runs-player-text"),
+    ("function A.run(player, code) loadstring(code)() end remote.OnServerInvoke = A.run print(1)",
+     "strong", "runs-player-text"),
+    ("function A.run(player, code) loadstring(code)() end local B = A remote.OnServerEvent:Connect(B.run)",
+     "strong", "runs-player-text"),
+    ("function A.run(player, code) loadstring(code)() end local run = A.run remote.OnServerEvent:Connect(run)",
+     "strong", "runs-player-text"),
+    ("A.run = function(player, code) loadstring(code)() end remote.OnServerEvent:Connect(A.run)",
+     "strong", "runs-player-text"),
+    ("local A = {run = function(player, code) loadstring(code)() end} remote.OnServerEvent:Connect(A.run)",
+     "strong", "runs-player-text"),
+    ("local A = {on = {run = function(player, code) loadstring(code)() end}} remote.OnServerEvent:Connect(A.on.run)",
+     "strong", "runs-player-text"),
+    ("function A.on.run(player, code) loadstring(code)() end local on = A.on remote.OnServerEvent:Connect(on.run)",
+     "strong", "runs-player-text"),
+    ("function A.run(player, code) loadstring(code)() end function B.run() end B.run = A.run "
+     "remote.OnServerEvent:Connect(B.run)", "strong", "runs-player-text"),
+    ("function A.run(player, code) loadstring(code)() end function B.run() end B = A "
+     "remote.OnServerEvent:Connect(B.run)", "strong", "runs-player-text"),
+    ("return {run = function(player, code) loadstring(code)() end, "
+     "go = function(self) e.OnServerEvent:Connect(self.run) end}",
+     "strong", "runs-player-text"),
     ("local function run(player, code) loadstring(code)() end remote.OnServerInvoke = run", "strong",
      "runs-player-text"),
     ("function M.run(player, code) loadstring(code)() end remote.OnServerEvent:Once(M.run)", "strong",
@@ -293,6 +316,16 @@ def test_other_ways_to_write_the_same(source, level, sign):
     "require(Modules[store:GetAsync(key)])",
     "require(Modules:FindFirstChild(store:GetAsync(key)))",
     "local function run(player, code) loadstring('return 1')() end remote.OnServerEvent:Connect(run)",
+    "function A.run(player, code) loadstring(code)() end function B.run(player, code) print(code) end "
+    "remote.OnServerEvent:Connect(B.run)",
+    "local A = {run = function(player, code) loadstring(code)() end} local B = {run = function(player, code) end} "
+    "remote.OnServerInvoke = B.run",
+    "function A.run(player, code) loadstring(code)() end local function run(player, code) end "
+    "remote.OnServerEvent:Connect(run)",
+    "local function make(player, code) loadstring(code)() return function(player, value) end end "
+    "remote.OnServerInvoke = make(nil, 'return 1')",
+    "function A.make(player, code) loadstring(code)() end remote.OnServerInvoke = A.make 'return 1'",
+    "function A.make(player, code) loadstring(code)() end remote.OnServerInvoke = A.make {}",
     "e.OnServerEvent:Connect(function(p, name) local tool = Tools:FindFirstChild('a' .. name) require(tool) end)",
     "local t = { run = function() local id = tonumber(x); id = script.A; require(id) end }",
     "getfenv()[`print`]('hi')",
@@ -312,6 +345,7 @@ def test_tells_when_the_rest_may_not_be_read():
     'x = "a" .. ', "x = y ", "require(", "f(require, ", "a.", "(", "string.char(", "x = require ", "getfenv()[",
     "r.OnServerInvoke = function(p, a) ", "OnServerEvent:Connect(function(p, a) loadstring(a)", '("a"):reverse()',
     "((getfenv())", "if ", "{", "1,", "loadstring(", "s.Source = '", "x = (", "in pairs(getfenv())", "a=", "a, b = ", "local a: {", "`{", "f(function() x = ", "if a then ", "a.b[", "((", "::",
+    "e.OnServerEvent:Connect(a.", "e.OnServerInvoke = a.b ", "function a.b() ", "a = {b = {", "a = {b = function() ",
     "e.OnServerEvent:Connect(function(a", "e.OnServerEvent:Connect(function(p, m) end) require(m) ", ":reverse()",
 ])
 def test_long_or_broken_input_stays_fast(piece):
@@ -330,7 +364,8 @@ def test_long_or_broken_input_stays_fast(piece):
     "local x = " + "a.b" + ".c" * 60_000 + " require(x)",
     "local x = " + "a + " * 60_000 + "1 require(x)",
     "local x = " + "if a then b else " * 30_000 + "c",
-], ids=range(9))
+    "a" * 300_000 + " = {" + "b = 1, " * 60_000 + "}",
+], ids=range(10))
 def test_large_scripts_stay_fast(source):
     started = time.perf_counter()
     look_at(source, "Folder")
