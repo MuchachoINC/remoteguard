@@ -91,6 +91,20 @@ remoteguard scan . --rojo-sourcemap sourcemap.json --format json --strict
 
 Rojo mode checks Lua and Luau files mapped as scripts or modules. Text output summarizes the scanned, partial, and skipped totals before listing each mapped Lua file. JSON reports the same per-file statuses for tooling. Files absent from the sourcemap are outside this scan. Modules can run on either side, so their inclusion describes scan scope and does not prove server execution. Keep the map and mapped paths inside the chosen project directory and regenerate the map as your Rojo tree changes.
 
+### Look for planted scripts
+
+```bash
+remoteguard inspect free-model.rbxm
+remoteguard inspect path/to/game
+```
+
+`inspect` is separate from `scan`. It reads place and model files (`.rbxl`, `.rbxm`, `.rbxlx`, `.rbxmx`) and Luau source files without Studio, runs nothing in them, and lists scripts that hide what they do, as backdoors in free models and plugins often do.
+
+- `STRONG`: a function name written in escapes, backwards or in pieces, `require` with a worked-out number, code far off to the right, or downloaded, decoded or player-sent text that is run.
+- `LOOK`: ordinary loading from outside the file, such as `require(123456789)`. Check who made the module.
+
+The exit code is 1 for a strong sign, 2 if a file or script could not be read completely, and 0 otherwise. Honest code can have strong signs too, for example admin systems that build a sandbox. No sign doesn't prove that a file is safe. `--format json` gives the same as data.
+
 ### Configuration and suppressions
 
 Save `remoteguard.toml` in the scanned directory or next to a single file you scan.

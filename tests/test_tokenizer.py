@@ -68,3 +68,12 @@ def test_keywords_and_stray_chars():
 def test_unicode_digit_like_chars_do_not_crash():
     assert tokenize("x = ² .²") is not None
     assert tokenize("a = .²") is not None
+
+
+def test_an_interpolated_string_ends_at_its_own_quote():
+    values = [token.value for token in tokenize("a = `x{ [[`]] .. \"`}\" .. `{b}` --`\n}y\\{` b = 1")]
+    assert values[-3:] == ["b", "=", "1"] and values[2].endswith("y\\{`")
+
+
+def test_a_string_goes_on_after_a_line_end_skipped_with_z():
+    assert [token.kind for token in tokenize('"a\\z\n   b" x')] == ["string", "name"]
