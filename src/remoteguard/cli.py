@@ -10,6 +10,7 @@ from remoteguard import __version__
 from remoteguard.baseline import apply_baseline, load_baseline, write_baseline
 from remoteguard.config import SEVERITIES, load_config
 from remoteguard.fileio import destination_entry, is_link, replace_text
+from remoteguard.inspect import inspect_path, render_inspection, render_inspection_json
 from remoteguard.report import render_json, render_sarif, render_text, terminal_text
 from remoteguard.rojo import SOURCE_EXTENSIONS, load_sourcemap
 from remoteguard.rules import RULES
@@ -34,6 +35,9 @@ def _parser() -> argparse.ArgumentParser:
     scan.add_argument("--no-color", action="store_true", help="Disable color in text output.")
     scan.add_argument("--strict", action="store_true", help="Fail if any source input could not be fully checked.")
     scan.add_argument("--rojo-sourcemap", type=Path, metavar="FILE", help="Scan and report coverage from a Rojo sourcemap.")
+    inspect = commands.add_parser("inspect", help="Look for planted scripts in a place, model or source file, or a directory.")
+    inspect.add_argument("path", type=Path)
+    inspect.add_argument("--format", choices=("text", "json"), default="text")
     commands.add_parser("rules", help="List available rules.")
     return parser
 
@@ -122,6 +126,18 @@ def _scan(args: argparse.Namespace) -> int:
     return int(any(SEVERITIES.index(finding.severity) >= threshold for finding in active.findings))
 
 
+def _inspect(args: argparse.Namespace) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")  # names in the file can hold any letter
+    result = inspect_path(args.path)
+    for path, reason in result.unread:
+        print(f"warning: {terminal_text(f'{path}: {reason}')}", file=sys.stderr)
+    sys.stdout.write(render_inspection_json(result) if args.format == "json" else render_inspection(result))
+    if any(one.sign.level == "strong" for one in result.signs):
+        return 1
+    return 2 if result.unread else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         args = _parser().parse_args(argv)
@@ -132,7 +148,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{rule} [{severity}] {title}")
         return 0
     try:
-        return _scan(args)
+        return _inspect(args) if args.command == "inspect" else _scan(args)
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"remoteguard: {terminal_text(str(exc))}", file=sys.stderr)
         return 2
