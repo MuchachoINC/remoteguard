@@ -103,7 +103,7 @@ remoteguard inspect path/to/game
 - `STRONG`: a function name written in escapes, backwards or in pieces, `require` with a worked-out number, code far off to the right, or downloaded, decoded or player-sent text that is run.
 - `LOOK`: ordinary loading from outside the file, such as `require(123456789)`. Check who made the module.
 
-The exit code is 1 for a strong sign, 2 if a file or script could not be read completely, and 0 otherwise. Honest code can have strong signs too, for example admin systems that build a sandbox. No sign doesn't prove that a file is safe. `--format json` gives the same as data.
+The exit code is 1 when there is a strong sign. Without one, it is 2 if a file or script could not be read completely, and 0 otherwise. Honest code can have strong signs too, for example admin systems that build a sandbox. No sign doesn't prove that a file is safe. `--format json` gives the same as data.
 
 ### Configuration and suppressions
 

@@ -244,6 +244,16 @@ def test_the_same_sign_is_told_once_for_each_line():
     ("p.Chatted:Connect(function(m) loadstring(m:sub(5))() end)", "strong", "runs-player-text"),
     ("local id = tonumber(x) if a then id = script.A end require(id)", "strong", "worked-out-require"),
     ("local r = require do local r = print end r(tonumber(x))", "strong", "worked-out-require"),
+    ("local base = 123456789 local id = base + 1 require(id)", "strong", "worked-out-require"),
+    ("local env = getfenv() env.require(123456789)", "look", "outside-module"),
+    ("local env = getfenv() local load = env.require load(123456789)", "look", "outside-module"),
+    ("e.OnServerEvent:Connect(function(p, m) local code = 'return ' .. m loadstring(code)() end)", "strong",
+     "runs-player-text"),
+    ("e.OnServerEvent:Connect(function(p, m) local code = m:sub(5) loadstring(code)() end)", "strong",
+     "runs-player-text"),
+    ("local t = { a = { id = tonumber(x) } } require(t.a.id)", "strong", "worked-out-require"),
+    ("Config.id = tonumber(x) require(Config.id)", "strong", "worked-out-require"),
+    ("local s = `{\"a\\z\nb\"}` -- \" }\nrequire(123 + 4)\n--`", "strong", "worked-out-require"),
 ])
 def test_other_ways_to_write_the_same(source, level, sign):
     assert (level, sign) in signs(source)
@@ -263,6 +273,11 @@ def test_other_ways_to_write_the_same(source, level, sign):
     "R.OnServerInvoke = function(player, item)\nlocal n = if item then 1 else 2\nreturn n\nend\n"
     "for _, item in script:GetChildren() do\nrequire(item)\nend",
     "type A = B<string>?\nif a then local id = 1 end\nlocal id = script.M require(id)",
+    "local settings = { Main = tonumber('2') } require(script.Main)",
+    "settings.Main = tonumber('2') require(script.Main)",
+    "local n = #list + 1 require(list[n])",
+    "e.OnServerEvent:Connect(function(p, name) local tool = Tools:FindFirstChild('a' .. name) require(tool) end)",
+    "local t = { run = function() local id = tonumber(x); id = script.A; require(id) end }",
     "getfenv()[`print`]('hi')",
     "local s = `{a} and {b}`",
 ])
@@ -286,6 +301,35 @@ def test_long_or_broken_input_stays_fast(piece):
     started = time.perf_counter()
     look_at(piece * 30_000 + " string.char(1) GetAsync()", "Folder")
     assert time.perf_counter() - started < 15
+
+
+@pytest.mark.parametrize("source", [
+    'local s = "' + "\\114equire " * 40_000 + '"',
+    "do " * 40_000 + "x=1 " * 40_000 + "end " * 40_000,
+    "do " * 40_000 + "local x = y " * 40_000,
+    "local t = { " + "a = 1, " * 60_000 + "}",
+    "local " + "a, " * 60_000 + "b = 1",
+    "f(" + "a, " * 60_000 + "b)",
+    "local x = " + "a.b" + ".c" * 60_000 + " require(x)",
+    "local x = " + "a + " * 60_000 + "1 require(x)",
+    "local x = " + "if a then b else " * 30_000 + "c",
+], ids=range(9))
+def test_large_scripts_stay_fast(source):
+    started = time.perf_counter()
+    look_at(source, "Folder")
+    assert time.perf_counter() - started < 15
+
+
+def test_messages_stay_short():
+    found = look_at("local id = " + "0" * 50_000 + "123\n" + "require(id)\n" * 50, "Folder")
+    assert len(found) == 50 and all(len(one.message) < 150 for one in found)
+
+
+@pytest.mark.parametrize("depth", [3, 20, 21, 40])
+def test_deep_interpolated_strings_are_read_or_told(depth):
+    warnings = []
+    found = look_at("local x = " + "`{" * depth + "require(1+2)" + "}`" * depth, "Folder", warnings)
+    assert found or "nested too deeply" in warnings[0]
 
 
 def test_random_pieces_never_break_it():

@@ -36,6 +36,14 @@ class Token:
     col: int  # 1-based
 
 
+def _after_z(src: str, pos: int) -> int:
+    """`\\z` in a string skips the white space after it, line ends too."""
+    pos += 2
+    while pos < len(src) and src[pos] in " \t\f\v\n":
+        pos += 1
+    return pos
+
+
 def _interpolated(src: str, pos: int) -> tuple[int, list[tuple[bool, int, int]]]:
     """Reads the `text {code} text` that starts at pos. Gives where it ends, or -1 if it doesn't, and its parts:
     whether each is code, and where it starts and ends."""
@@ -68,7 +76,10 @@ def _interpolated(src: str, pos: int) -> tuple[int, list[tuple[bool, int, int]]]
         elif ch in "\"'":
             i += 1
             while i < n and src[i] != ch and src[i] != "\n":
-                i += 2 if src[i] == "\\" else 1
+                if src.startswith("\\z", i):
+                    i = _after_z(src, i)
+                else:
+                    i += 2 if src[i] == "\\" else 1
         elif src.startswith("--", i) or ch == "[":
             long = _LONG_OPEN.match(src, i + 2 if ch == "-" else i)
             if long:
@@ -121,10 +132,8 @@ def tokenize_with_warnings(source: str) -> tuple[list[Token], list[str]]:
         j = pos + 1
         while j < n:
             c = src[j]
-            if src.startswith("\\z", j):  # skips the white space after it, line ends too
-                j += 2
-                while j < n and src[j] in " \t\f\v\n":
-                    j += 1
+            if src.startswith("\\z", j):
+                j = _after_z(src, j)
                 continue
             if c == "\\":
                 j += 2

@@ -89,7 +89,9 @@ def test_counts_in_the_file_are_not_trusted():
 
 
 def _kinds(*parts):
-    return binary()[:32] + b"".join(parts) + chunk(b"END\0", b"</roblox>")
+    classes = sum(part.startswith(b"INST") for part in parts)
+    objects = sum(part.count(b"\0Script\0") for part in parts)
+    return binary()[:16] + struct.pack("<II8x", classes, objects or 1) + b"".join(parts) + chunk(b"END\0", b"</roblox>")
 
 
 def _inst(number, kind, numbers):
@@ -157,3 +159,9 @@ def test_too_many_objects_are_refused(monkeypatch):
     for data in (binary(*PLACE), xml(*PLACE)):
         with pytest.raises(Unreadable, match="too many"):
             read_scripts(data)
+
+
+def test_a_file_with_its_middle_cut_out_is_refused():
+    data = binary(item("Script", "Run", Source="require(1+2)"))
+    with pytest.raises(Unreadable, match="says it holds"):
+        read_scripts(data[:32] + data[-25:])

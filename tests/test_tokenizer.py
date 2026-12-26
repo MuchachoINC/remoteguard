@@ -77,3 +77,8 @@ def test_an_interpolated_string_ends_at_its_own_quote():
 
 def test_a_string_goes_on_after_a_line_end_skipped_with_z():
     assert [token.kind for token in tokenize('"a\\z\n   b" x')] == ["string", "name"]
+
+
+def test_a_string_inside_an_interpolated_one_goes_on_after_z():
+    tokens, warnings = tokenize_with_warnings('local s = `{"a\\z\nb"}` -- " }\nx = 1\n--`')
+    assert [token.value for token in tokens if token.kind == "name"] == ["local", "s", "x"][1:] and not warnings

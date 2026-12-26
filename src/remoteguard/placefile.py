@@ -138,6 +138,10 @@ def _read_binary(data: bytes) -> list[_Object]:
                     objects[child].parent = objects.get(parent)
     if at != len(data):
         raise Damaged("something follows its end")
+    said = struct.unpack_from("<II", data, 16)
+    if said != (len(kinds), len(objects)):
+        raise Damaged(f"it says it holds {said[1]} objects of {said[0]} classes, "
+                      f"but holds {len(objects)} of {len(kinds)}")
     return list(objects.values())
 
 

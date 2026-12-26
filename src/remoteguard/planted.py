@@ -40,8 +40,6 @@ class Sign:
 
 def look_at(source: str, parent_kind: str = "", warnings: list[str] | None = None, depth: int = 0) -> list[Sign]:
     tokens, unsure = tokenize_with_warnings(source)
-    if warnings is not None:
-        warnings += unsure
     found: dict[tuple[int, str], Sign] = {}
 
     def add(line: int, level: str, sign: str, message: str) -> None:
@@ -51,7 +49,10 @@ def look_at(source: str, parent_kind: str = "", warnings: list[str] | None = Non
 
     for line in _far_right(tokens):
         add(line, "strong", "out-of-sight", f"code stands more than {_FAR} spaces to the right, out of sight")
-    code = _plainer(_without_types(_interpolated([token for token in tokens if token.kind != "comment"])))
+    code = _plainer(_without_types(_interpolated(
+        [token for token in tokens if token.kind != "comment"], unsure)))
+    if warnings is not None:
+        warnings += unsure
     for line, word in _hidden_words(code):
         add(line, "strong", "hidden-word", f'"{word}" is written in a way that hides it')
     _Reader(code, add).read()
@@ -74,6 +75,10 @@ def _is(code: list[Token], at: int, *values: str) -> bool:
     return True
 
 
+def _short(number: str) -> str:
+    return number if len(number) <= 20 else number[:20] + "..."
+
+
 def _far_right(tokens: list[Token]) -> list[int]:
     return [after.line for before, after in zip(tokens, tokens[1:])
             if before.line == after.line and after.kind != "comment" and "\n" not in before.value
@@ -82,14 +87,16 @@ def _far_right(tokens: list[Token]) -> list[int]:
 
 # The code is first written in one plain way, so that every check has only one form to read.
 
-def _interpolated(code: list[Token], depth: int = 0) -> list[Token]:
+def _interpolated(code: list[Token], warnings: list[str], depth: int = 0) -> list[Token]:
     """Writes `a{b}c` as ("a" .. (b) .. "c")."""
     found = []
     for token in code:
         if token.kind != "string" or not token.value.startswith("`"):
             found.append(token)
             continue
-        parts = interpolated_parts(token.value) if depth < _DEEP else []
+        parts = interpolated_parts(token.value) if depth <= _DEEP else []
+        if depth > _DEEP and "{" in token.value:
+            warnings.append(f"line {token.line}: interpolated strings are nested too deeply")
         if len(parts) < 2:
             found.append(replace(token, value=f'"{token.value[1:-1]}"'))
             continue
@@ -101,7 +108,7 @@ def _interpolated(code: list[Token], depth: int = 0) -> list[Token]:
             if is_code:
                 inner = [replace(one, line=one.line + line - 1) for one in tokenize_with_warnings(text)[0]
                          if one.kind != "comment"]
-                found += [Token("op", "(", line, 0), *_interpolated(inner, depth + 1), Token("op", ")", line, 0)]
+                found += [Token("op", "(", line, 0), *_interpolated(inner, warnings, depth + 1), Token("op", ")", line, 0)]
             else:
                 found.append(Token("string", f'"{text}"', line, 0))
             line += text.count("\n")
@@ -307,11 +314,11 @@ def _hidden_words(code: list[Token]) -> list[tuple[int, str]]:
                 text, end = fixed
         if text:
             written = "\n".join(part.value for part in code[at:end])
-            for match in _WORD.finditer(text):
-                if match[0] not in written:
-                    found.append((token.line, match[0]))
-            for match in _BACKWARDS_WORD.finditer(text):
-                found.append((token.line, _BACKWARDS[match[0]]))
+            for word in sorted(set(_WORD.findall(text))):
+                if word not in written:
+                    found.append((token.line, word))
+            for word in sorted(set(_BACKWARDS_WORD.findall(text))):
+                found.append((token.line, _BACKWARDS[word]))
         at = end
     return found
 
@@ -371,8 +378,12 @@ class _Reader:
         self.ends, self.inline = _function_ends(code)
         self.downloads = [at for at, token in enumerate(code) if token.kind == "name" and token.value in _DOWNLOADS]
         self.letters = [at for at, token in enumerate(code) if token.value == "char" and _is(code, at + 1, "(")]
-        self.scopes: list[dict[str, _Held | None]] = [{name: _Held("call", name) for name in _CALLS}]
-        self.fields: dict[str, _Held | None] = {}
+        self.scopes: list[set[str]] = [set()]  # the names that each open block brought
+        self.names: dict[str, list[tuple[int, _Held | None]]] = {}  # what a name holds, by block, the innermost last
+        for name in _CALLS:
+            self._local(name, _Held("call", name))
+        self.fields: dict[tuple[str, str], _Held | None] = {}  # by the name of the table and of the field
+        self.brackets: list[tuple[int, int]] = []  # the open ones, and the block that they stand in
         # A name holds its new value only after the statement that gives it: (from where, order, name, value, local)
         self.later: list[tuple[int, int, str, _Held | None, bool]] = []
         self.count = 0
@@ -383,6 +394,10 @@ class _Reader:
             while self.later and self.later[0][0] <= at:
                 _, _, name, held, local = heappop(self.later)
                 self._bind(name, held, local)
+            if token.value in ("(", "[", "{"):
+                self.brackets.append((at, len(self.scopes)))
+            elif token.value in (")", "]", "}") and self.brackets:
+                self.brackets.pop()
             if token.kind == "keyword":
                 self._block(at, loops)
             elif token.value in ("=", "..="):
@@ -395,20 +410,22 @@ class _Reader:
     def _block(self, at: int, loops: set[int]) -> None:
         code, value = self.code, self.code[at].value
         if value in ("end", "until", "elseif", "else") and at not in self.inline and len(self.scopes) > 1:
-            self.scopes.pop()
+            for name in self.scopes.pop():
+                self.names[name].pop()
         if value == "function":
             self._function(at)
         elif value == "for":
-            names, end = {}, at + 1
-            while end < len(code) and (code[end].kind == "name" or code[end].value == ","):
-                names[code[end].value] = None
-                end += 1
             loops.add(len(self.scopes))
-            self.scopes.append(names)
+            self.scopes.append(set())
+            end = at + 1
+            while end < len(code) and (code[end].kind == "name" or code[end].value == ","):
+                if code[end].kind == "name":
+                    self._local(code[end].value, None)
+                end += 1
         elif value == "do" and len(self.scopes) - 1 in loops:
             loops.discard(len(self.scopes) - 1)  # the scope of this `for` is already there
         elif value in ("do", "then", "else", "repeat") and at not in self.inline:
-            self.scopes.append({})
+            self.scopes.append(set())
 
     def _function(self, at: int) -> None:
         code, start = self.code, at + 1
@@ -425,18 +442,27 @@ class _Reader:
             sent = names[1:]
         elif _is(code, at - 4, "Chatted", ":") and _is(code, at - 1, "("):
             sent = names
-        self.scopes.append({name: _Held("sent") if name in sent else None for name in names})
+        self.scopes.append(set())
+        from_players = set(sent)
+        for name in names:
+            self._local(name, _Held("sent") if name in from_players else None)
+
+    def _local(self, name: str, held: _Held | None) -> None:
+        values = self.names.setdefault(name, [])
+        if name in self.scopes[-1]:
+            values.pop()
+        self.scopes[-1].add(name)
+        values.append((len(self.scopes), held))
 
     def _bind(self, name: str, held: _Held | None, local: bool) -> None:
+        values = self.names.get(name)
         if local:
-            self.scopes[-1][name] = held
-            return
-        for scope in reversed(self.scopes):
-            if name in scope:
-                if held or scope is self.scopes[-1]:  # in a branch, the old value may still be there afterwards
-                    scope[name] = held
-                return
-        self.scopes[0][name] = held
+            self._local(name, held)
+        elif not values:
+            self.scopes[0].add(name)
+            self.names[name] = [(1, held)]
+        elif held or values[-1][0] == len(self.scopes):  # in a branch, the old value may still be there afterwards
+            values[-1] = values[-1][0], held
 
     def _held(self, at: int) -> _Held | None:
         """What the name at code[at] holds here. For `a.b`, code[at] is b."""
@@ -444,13 +470,14 @@ class _Reader:
         if self.code[at].kind != "name":
             return None
         if at and self.code[at - 1].value == ".":
+            table = self.code[at - 2] if at > 1 else None
             if name in _CALLS:
-                return _Held("call", name) if self._after_getfenv(at - 1) else None
-            return self.fields.get(name)
-        for scope in reversed(self.scopes[-_LONG:]):
-            if name in scope:
-                return scope[name]
-        return self.scopes[0].get(name)
+                whole = table and table.kind == "name" and not _is(self.code, at - 3, ".") and self._held(at - 2)
+                return _Held("call", name) if self._after_getfenv(at - 1) or (
+                    whole and whole.kind == "globals") else None
+            return self.fields.get((table.value, name)) if table and table.kind == "name" else None
+        values = self.names.get(name)
+        return values[-1][1] if values else None
 
     def _assigned(self, at: int) -> None:
         code, name = self.code, at - 1
@@ -466,10 +493,12 @@ class _Reader:
             return
         before = code[name - 1].value if name else ""
         if before == ".":
-            self._field(code[name].value, self._value(value, self._end(value)))
+            self._field(code[name - 2].value, code[name].value, self._value(value, self._end(value)))
             return
-        if before == "{" or (before in (",", ";") and self._in_table(at)):
-            self._field(code[name].value, self._value(value, self._end(value)))
+        if before in ("{", ",", ";") and self.brackets and self.brackets[-1][1] == len(self.scopes) and (
+                code[self.brackets[-1][0]].value == "{"):  # a = { name = ... }
+            table = self.brackets[-1][0]
+            self._field(code[table - 2].value if _is(code, table - 1, "=") and table > 1 else "", code[name].value, self._value(value, self._end(value)))
             return
         names = [code[name].value]
         while len(names) < _LONG and _is(code, name - 1, ",") and name > 1 and code[name - 2].kind == "name" and not (
@@ -491,13 +520,8 @@ class _Reader:
             self.count += 1
             heappush(self.later, (max(end, at + 1), self.count, one, held, local))
 
-    def _in_table(self, at: int) -> bool:
-        for back in range(at - 1, max(-1, at - _LONG), -1):
-            if back in self.closing and self.closing[back] > at:
-                return self.code[back].value == "{"
-        return False
-
-    def _field(self, name: str, held: _Held | None) -> None:
+    def _field(self, table: str, field: str, held: _Held | None) -> None:
+        name = table, field
         old = self.fields.get(name)
         if name in self.fields and old != held and not (old and old.kind == "call"):
             held = held if held and held.kind == "call" else None  # different things: say nothing
@@ -584,10 +608,28 @@ class _Reader:
             return _Held("downloaded")
         if self._has(self.letters, start, end):
             return _Held("decoded")
-        if self._is_worked_out(start, end):
+        operators = self._operators(start, end)
+        if self._is_worked_out(start, end) or (operators and operators <= _SUMS):
             return _Held("number")
         kind = self._inside(("downloaded", "decoded"), start, end)
+        if not kind and (operators == {".."} or code[start].value in ("string", "tostring") or (
+                called and called.kind == "sent" and _is(code, start + 1, ":"))):
+            kind = self._inside(("sent",), start, end)  # text made from what a player sends
         return _Held(kind) if kind else None
+
+    def _operators(self, start: int, end: int) -> set[str]:
+        """The operators between start and end that don't stand in brackets."""
+        found, at = set(), start
+        for _ in range(_LONG):
+            if at >= end:
+                break
+            value = self.code[at].value
+            if value == "function" or value == "if":
+                return {value}
+            if value in _BINARY and at > start and self.code[at - 1].value not in _BINARY:
+                found.add(value)
+            at = self.closing.get(at, at) + 1
+        return found
 
     def _is_worked_out(self, start: int, end: int) -> bool:
         """tonumber(...) or anything:GetAttribute(...) as a whole."""
@@ -681,7 +723,7 @@ class _Reader:
         if number is None:
             self.add(line, "strong", "worked-out-require", "require gets a module number that is worked out first")
         elif number.value.isdigit():
-            self.add(line, "look", "outside-module", f"loads module {number.value} from Roblox: check who made it")
+            self.add(line, "look", "outside-module", f"loads module {_short(number.value)} from Roblox: check who made it")
         else:
             self.add(line, "strong", "worked-out-require", "require gets a module number written in an unusual way")
 
@@ -733,5 +775,5 @@ class _Reader:
 
     def _model(self, at: int, number: str) -> None:
         self.add(self.code[at].line, "look", "outside-model",
-                 f"loads model {number} from Roblox: check who made it" if number
+                 f"loads model {_short(number)} from Roblox: check who made it" if number
                  else "loads a model from Roblox whose number is worked out first")
