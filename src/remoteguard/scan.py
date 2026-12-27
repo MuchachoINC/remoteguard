@@ -11,6 +11,7 @@ from typing import Iterator
 from remoteguard.config import Config, inline_suppressions, is_suppressed
 from remoteguard.fileio import InputTooLarge, is_link, read_regular
 from remoteguard.handlers import AnalysisLimit, analysis_budget, find_handlers, spend, uses_knit
+from remoteguard.project import left_out
 from remoteguard.rojo import SOURCE_EXTENSIONS, project_entry
 from remoteguard.guards import fixed_tables_for_file
 from remoteguard.rules import Finding, analyze, functions_for_file, tag_services_for_file
@@ -135,7 +136,9 @@ def scan_path(root: Path, config: Config, *, mapped: dict[str, str | None] | Non
         sources = _mapped_sources(root, patterns, mapped, coverage, result.warnings)
         if not any(reason is None for reason in mapped.values()):
             result.warnings.append("Rojo sourcemap has no eligible server or shared Lua scripts")
+    in_use: set[str] = set()  # files with handlers, tests aside
     for path, relative in sources:
+        handlers = result.handlers
         try:
             source = _read_source(path, relative, result.warnings)
         except (OSError, ValueError):
@@ -161,11 +164,24 @@ def scan_path(root: Path, config: Config, *, mapped: dict[str, str | None] | Non
                     _analyze_source(result, config, relative, source_lines, tokens, warnings, in_test)
         except AnalysisLimit:
             warnings.append("skipped remaining handlers because the file exceeds the analysis budget")
+        if result.handlers > handlers and _TEST_PATH.search(relative) is None:
+            in_use.add(relative)
         result.warnings.extend(f"{relative}: {warning}" for warning in warnings)
         if coverage is not None:
             coverage[relative] = "partial: source warnings" if warnings else "scanned"
+    if mapped is None and root.is_dir():
+        outside = left_out(root, {finding.path for finding in result.findings if finding.severity != "low"}, in_use)
+        result.findings = [
+            _lowered(finding, "no Rojo project file maps this file") if finding.path in outside else finding
+            for finding in result.findings]
     result.findings.sort(key=lambda item: (item.path, item.line, item.rule, item.remote))
     return result
+
+
+def _lowered(finding: Finding, why: str) -> Finding:
+    if finding.severity == "low":
+        return finding
+    return replace(finding, severity="low", message=f"{finding.message} Low because {why}.")
 
 
 def _analyze_source(result: ScanResult, config: Config, relative: str, source_lines: list[str],
@@ -188,8 +204,8 @@ def _analyze_source(result: ScanResult, config: Config, relative: str, source_li
                 finding, source_lines, binding_line=handler.line, directives=directives
             ):
                 continue
-            if in_test and finding.severity != "low":
-                finding = replace(finding, severity="low", message=f"{finding.message} Low because this is a test file.")
+            if in_test:
+                finding = _lowered(finding, "this is a test file")
             key = (finding.rule, finding.path, finding.line, finding.remote, finding.message)
             if key not in seen:
                 seen.add(key)
